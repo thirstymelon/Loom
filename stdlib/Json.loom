@@ -1,0 +1,1083 @@
+Module Json
+
+Enum Kind : Signed_32
+    Null_Val   = 0
+    Bool_Val   = 1
+    Int_Val    = 2
+    Float_Val  = 3
+    Str_Val    = 4
+    Array_Val  = 5
+    Object_Val = 6
+End Kind
+
+Enum Json_Error : Signed_32
+    Err_Unexpected_Eof = 1
+    Err_Invalid_Syntax = 2
+    Err_Invalid_Number = 3
+    Err_Invalid_Escape = 4
+    Err_Depth_Exceeded = 5
+End Json_Error
+
+Record Document
+    Kinds        : Signed_32 Vector
+    Bools        : Boolean Vector
+    Ints         : Signed_64 Vector
+    Floats       : Float_64 Vector
+    Str_Offs     : Unsigned_64 Vector
+    Str_Lens     : Unsigned_64 Vector
+    Key_Offs     : Unsigned_64 Vector
+    Key_Lens     : Unsigned_64 Vector
+    First_Childs : Signed_32 Vector
+    Last_Childs  : Signed_32 Vector
+    Next_Sibs    : Signed_32 Vector
+    Child_Counts : Signed_32 Vector
+    Strings      : Text
+    Root         : Signed_32
+End Document
+
+Record Parser_State
+    Src : Text
+    Pos : Unsigned_64
+    Len : Unsigned_64
+End Parser_State
+
+Block Init_Vectors Takes
+    Mut D : Document
+Declares
+    V_K  : Signed_32 Vector = {}
+    V_B  : Boolean Vector = {}
+    V_I  : Signed_64 Vector = {}
+    V_F  : Float_64 Vector = {}
+    V_SO : Unsigned_64 Vector = {}
+    V_SL : Unsigned_64 Vector = {}
+    V_KO : Unsigned_64 Vector = {}
+    V_KL : Unsigned_64 Vector = {}
+    V_FC : Signed_32 Vector = {}
+    V_LC : Signed_32 Vector = {}
+    V_NS : Signed_32 Vector = {}
+    V_CC : Signed_32 Vector = {}
+Implements
+    D.Kinds = Move V_K
+    D.Bools = Move V_B
+    D.Ints = Move V_I
+    D.Floats = Move V_F
+    D.Str_Offs = Move V_SO
+    D.Str_Lens = Move V_SL
+    D.Key_Offs = Move V_KO
+    D.Key_Lens = Move V_KL
+    D.First_Childs = Move V_FC
+    D.Last_Childs = Move V_LC
+    D.Next_Sibs = Move V_NS
+    D.Child_Counts = Move V_CC
+    D.Root = -1
+End Init_Vectors
+
+Block New_Document Produces Document
+Declares
+    D : Document
+Implements
+    Init_Vectors(D)
+    Give D
+End New_Document
+
+Block Intern_Text Takes
+    Mut This : Document
+    S        : Text
+Produces Unsigned_64
+Declares
+    Start : Unsigned_64
+Implements
+    Start = This.Strings.Length + 1
+    This.Strings += S
+    Give Start
+End Intern_Text
+
+Block Slice_Text Takes
+    This : Document
+    Off  : Unsigned_64
+    Len  : Unsigned_64
+Produces Text
+Declares
+    Out : Text
+    I   : Unsigned_64 = 0
+Implements
+    If Off == 0 Or Len == 0
+        Give Out
+    End If
+    Loop while I < Len
+        Out += (This.Strings[Off + I] as Character)
+        I = I + 1
+    End Loop
+    Give Out
+End Slice_Text
+
+Block Text_Eq_Slice Takes
+    This : Document
+    Off  : Unsigned_64
+    Len  : Unsigned_64
+    Key  : Text
+Produces Boolean
+Declares
+    I : Unsigned_64 = 0
+Implements
+    If Len != Key.Length
+        Give False
+    End If
+    Loop while I < Len
+        If This.Strings[Off + I] != Key[I + 1]
+            Give False
+        End If
+        I = I + 1
+    End Loop
+    Give True
+End Text_Eq_Slice
+
+Block Alloc_Node Takes
+    Mut This : Document
+    K        : Kind
+Produces Signed_32
+Implements
+    This.Kinds.Push(K as Signed_32)
+    This.Bools.Push(False)
+    This.Ints.Push(0)
+    This.Floats.Push(0.0)
+    This.Str_Offs.Push(0)
+    This.Str_Lens.Push(0)
+    This.Key_Offs.Push(0)
+    This.Key_Lens.Push(0)
+    This.First_Childs.Push(-1)
+    This.Last_Childs.Push(-1)
+    This.Next_Sibs.Push(-1)
+    This.Child_Counts.Push(0)
+    Give (This.Kinds.Length as Signed_32)
+End Alloc_Node
+
+Block Set_Bool_At Takes
+    Mut This : Document
+    Id       : Signed_32
+    Val      : Boolean
+Declares
+    V : Boolean Vector = {}
+Implements
+    V = Move This.Bools
+    V[Id] = Val
+    This.Bools = Move V
+End Set_Bool_At
+
+Block Set_Int_At Takes
+    Mut This : Document
+    Id       : Signed_32
+    Val      : Signed_64
+Declares
+    V : Signed_64 Vector = {}
+Implements
+    V = Move This.Ints
+    V[Id] = Val
+    This.Ints = Move V
+End Set_Int_At
+
+Block Set_Float_At Takes
+    Mut This : Document
+    Id       : Signed_32
+    Val      : Float_64
+Declares
+    V : Float_64 Vector = {}
+Implements
+    V = Move This.Floats
+    V[Id] = Val
+    This.Floats = Move V
+End Set_Float_At
+
+Block Set_Str_At Takes
+    Mut This : Document
+    Id       : Signed_32
+    Off      : Unsigned_64
+    Len      : Unsigned_64
+Declares
+    VO : Unsigned_64 Vector = {}
+    VL : Unsigned_64 Vector = {}
+Implements
+    VO = Move This.Str_Offs
+    VO[Id] = Off
+    This.Str_Offs = Move VO
+    VL = Move This.Str_Lens
+    VL[Id] = Len
+    This.Str_Lens = Move VL
+End Set_Str_At
+
+Block Set_Key_At Takes
+    Mut This : Document
+    Id       : Signed_32
+    Off      : Unsigned_64
+    Len      : Unsigned_64
+Declares
+    VO : Unsigned_64 Vector = {}
+    VL : Unsigned_64 Vector = {}
+Implements
+    VO = Move This.Key_Offs
+    VO[Id] = Off
+    This.Key_Offs = Move VO
+    VL = Move This.Key_Lens
+    VL[Id] = Len
+    This.Key_Lens = Move VL
+End Set_Key_At
+
+Block Set_S32_Vec Takes
+    Mut V : Signed_32 Vector
+    Id    : Signed_32
+    Val   : Signed_32
+Implements
+    V[Id] = Val
+End Set_S32_Vec
+
+Block Make_Null Takes
+    Mut This : Document
+Produces Signed_32
+Implements
+    Give This.Alloc_Node(Kind.Null_Val)
+End Make_Null
+
+Block Make_Bool Takes
+    Mut This : Document
+    B        : Boolean
+Produces Signed_32
+Declares
+    Id : Signed_32
+Implements
+    Id = This.Alloc_Node(Kind.Bool_Val)
+    This.Set_Bool_At(Id, B)
+    Give Id
+End Make_Bool
+
+Block Make_Int Takes
+    Mut This : Document
+    Val      : Signed_64
+Produces Signed_32
+Declares
+    Id : Signed_32
+Implements
+    Id = This.Alloc_Node(Kind.Int_Val)
+    This.Set_Int_At(Id, Val)
+    Give Id
+End Make_Int
+
+Block Make_Float Takes
+    Mut This : Document
+    Val      : Float_64
+Produces Signed_32
+Declares
+    Id : Signed_32
+Implements
+    Id = This.Alloc_Node(Kind.Float_Val)
+    This.Set_Float_At(Id, Val)
+    Give Id
+End Make_Float
+
+Block Make_Text Takes
+    Mut This : Document
+    Val      : Text
+Produces Signed_32
+Declares
+    Id  : Signed_32
+    Off : Unsigned_64
+Implements
+    Id = This.Alloc_Node(Kind.Str_Val)
+    Off = This.Intern_Text(Val)
+    This.Set_Str_At(Id, Off, Val.Length)
+    Give Id
+End Make_Text
+
+Block Make_Array Takes
+    Mut This : Document
+Produces Signed_32
+Implements
+    Give This.Alloc_Node(Kind.Array_Val)
+End Make_Array
+
+Block Make_Object Takes
+    Mut This : Document
+Produces Signed_32
+Implements
+    Give This.Alloc_Node(Kind.Object_Val)
+End Make_Object
+
+Block Link_Child Takes
+    Mut This  : Document
+    Parent_Id : Signed_32
+    Child_Id  : Signed_32
+Declares
+    FC  : Signed_32 Vector = {}
+    LC  : Signed_32 Vector = {}
+    NS  : Signed_32 Vector = {}
+    CC  : Signed_32 Vector = {}
+    Lid : Signed_32
+Implements
+    If Parent_Id > 0 And Child_Id > 0
+        FC = Move This.First_Childs
+        LC = Move This.Last_Childs
+        NS = Move This.Next_Sibs
+        CC = Move This.Child_Counts
+        If FC[Parent_Id] <= 0
+            FC[Parent_Id] = Child_Id
+            LC[Parent_Id] = Child_Id
+        Else
+            Lid = LC[Parent_Id]
+            NS[Lid] = Child_Id
+            LC[Parent_Id] = Child_Id
+        End If
+        CC[Parent_Id] = CC[Parent_Id] + 1
+        This.First_Childs = Move FC
+        This.Last_Childs = Move LC
+        This.Next_Sibs = Move NS
+        This.Child_Counts = Move CC
+    End If
+End Link_Child
+
+Block Set_Entry Takes
+    Mut Doc : Document
+    Obj_Id  : Signed_32
+    Key     : Text
+    Val_Id  : Signed_32
+Declares
+    Off : Unsigned_64
+Implements
+    If Obj_Id > 0 And Val_Id > 0
+        Off = Doc.Intern_Text(Key)
+        Doc.Set_Key_At(Val_Id, Off, Key.Length)
+        Link_Child(Doc, Obj_Id, Val_Id)
+    End If
+End Set_Entry
+
+Block Push Takes
+    Mut This : Document
+    Arr_Id   : Signed_32
+    Item_Id  : Signed_32
+Produces Signed_32
+Implements
+    Link_Child(This, Arr_Id, Item_Id)
+    Give 0
+End Push
+
+Block Set Takes
+    Mut This : Document
+    Obj_Id   : Signed_32
+    Key      : Text
+    Val_Id   : Signed_32
+Produces Signed_32
+Implements
+    Set_Entry(This, Obj_Id, Key, Val_Id)
+    Give 0
+End Set
+
+Block Get Takes
+    This   : Document
+    Obj_Id : Signed_32
+    Key    : Text
+Produces Signed_32
+Declares
+    Cur      : Signed_32
+    I        : Unsigned_64
+    Is_Match : Boolean
+    K_Off    : Unsigned_64
+    K_Len    : Unsigned_64
+Implements
+    If Obj_Id <= 0 Or (Obj_Id as Unsigned_64) > This.Kinds.Length
+        Give -1
+    End If
+    If This.Kinds[Obj_Id] != (Kind.Object_Val as Signed_32)
+        Give -1
+    End If
+    Cur = This.First_Childs[Obj_Id]
+    Loop while Cur > 0
+        K_Off = This.Key_Offs[Cur]
+        K_Len = This.Key_Lens[Cur]
+        If K_Len == Key.Length
+            Is_Match = True
+            I = 0
+            Loop while I < K_Len
+                If This.Strings[K_Off + I] != Key[I + 1]
+                    Is_Match = False
+                    Exit
+                End If
+                I = I + 1
+            End Loop
+            If Is_Match
+                Give Cur
+            End If
+        End If
+        Cur = This.Next_Sibs[Cur]
+    End Loop
+    Give -1
+End Get
+
+Block At Takes
+    This   : Document
+    Arr_Id : Signed_32
+    Idx    : Signed_32
+Produces Signed_32
+Declares
+    Cur : Signed_32
+    Pos : Signed_32 = 1
+Implements
+    If Arr_Id <= 0 Or Idx <= 0 Or (Arr_Id as Unsigned_64) > This.Kinds.Length
+        Give -1
+    End If
+    Cur = This.First_Childs[Arr_Id]
+    Loop while Cur > 0
+        If Pos == Idx
+            Give Cur
+        End If
+        Pos = Pos + 1
+        Cur = This.Next_Sibs[Cur]
+    End Loop
+    Give -1
+End At
+
+Block Length_Of Takes
+    This    : Document
+    Node_Id : Signed_32
+Produces Signed_32
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+        Give 0
+    End If
+    Give This.Child_Counts[Node_Id]
+End Length_Of
+
+Block Kind_Of Takes
+    This    : Document
+    Node_Id : Signed_32
+Produces Kind
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+        Give Kind.Null_Val
+    End If
+    Give (This.Kinds[Node_Id] as Kind)
+End Kind_Of
+
+Block As_Text Takes
+    This    : Document
+    Node_Id : Signed_32
+Produces Text
+Declares
+    Out : Text
+    Off : Unsigned_64
+    Len : Unsigned_64
+    I   : Unsigned_64 = 0
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+        Give Out
+    End If
+    Off = This.Str_Offs[Node_Id]
+    Len = This.Str_Lens[Node_Id]
+    Loop while I < Len
+        Out += (This.Strings[Off + I] as Character)
+        I = I + 1
+    End Loop
+    Give Out
+End As_Text
+
+Block As_Int Takes
+    This    : Document
+    Node_Id : Signed_32
+Produces Signed_64
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+        Give 0
+    End If
+    Give This.Ints[Node_Id]
+End As_Int
+
+Block As_Bool Takes
+    This    : Document
+    Node_Id : Signed_32
+Produces Boolean
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+        Give False
+    End If
+    Give This.Bools[Node_Id]
+End As_Bool
+
+Block As_Float Takes
+    This    : Document
+    Node_Id : Signed_32
+Produces Float_64
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+        Give 0.0
+    End If
+    Give This.Floats[Node_Id]
+End As_Float
+
+Block Skip_Ws Takes
+    Mut St : Parser_State
+Declares
+    Ch : Unsigned_8
+Implements
+    Loop while St.Pos <= St.Len
+        Ch = St.Src[St.Pos]
+        If Ch == 32 Or Ch == 9 Or Ch == 10 Or Ch == 13
+            St.Pos = St.Pos + 1
+        Else
+            Exit
+        End If
+    End Loop
+End Skip_Ws
+
+Block Hex_Digit Takes
+    Ch : Unsigned_8
+Produces Signed_32
+Implements
+    If Ch >= 48 And Ch <= 57
+        Give (Ch - 48) as Signed_32
+    End If
+    If Ch >= 65 And Ch <= 70
+        Give ((Ch - 65) + 10) as Signed_32
+    End If
+    If Ch >= 97 And Ch <= 102
+        Give ((Ch - 97) + 10) as Signed_32
+    End If
+    Give -1
+End Hex_Digit
+
+Block Append_Utf8 Takes
+    Mut Out : Text
+    Cp      : Unsigned_32
+Implements
+    If Cp <= 0x7F
+        Out += (Cp as Character)
+    Else If Cp <= 0x7FF
+        Out += ((0xC0 | ((Cp LSR 6) & 0x1F)) as Character)
+        Out += ((0x80 | (Cp & 0x3F)) as Character)
+    Else
+        Out += ((0xE0 | ((Cp LSR 12) & 0x0F)) as Character)
+        Out += ((0x80 | ((Cp LSR 6) & 0x3F)) as Character)
+        Out += ((0x80 | (Cp & 0x3F)) as Character)
+    End If
+End Append_Utf8
+
+Block Parse_String_Into Takes
+    Mut St  : Parser_State
+    Mut Out : Text
+Produces Signed_32
+Declares
+    Ch  : Unsigned_8
+    Esc : Unsigned_8
+    Cp  : Unsigned_32
+    K   : Unsigned_64
+    D   : Signed_32
+Implements
+    If St.Pos > St.Len Or St.Src[St.Pos] != 34
+        Give 2
+    End If
+    St.Pos = St.Pos + 1
+    Loop while St.Pos <= St.Len
+        Ch = St.Src[St.Pos]
+        If Ch == 34
+            St.Pos = St.Pos + 1
+            Give 0
+        End If
+        If Ch < 32
+            Give 2
+        End If
+        If Ch == 92
+            St.Pos = St.Pos + 1
+            If St.Pos > St.Len
+                Give 1
+            End If
+            Esc = St.Src[St.Pos]
+            St.Pos = St.Pos + 1
+            If Esc == 34
+                Out += (34 as Character)
+            Else If Esc == 92
+                Out += (92 as Character)
+            Else If Esc == 47
+                Out += (47 as Character)
+            Else If Esc == 98
+                Out += (8 as Character)
+            Else If Esc == 102
+                Out += (12 as Character)
+            Else If Esc == 110
+                Out += (10 as Character)
+            Else If Esc == 114
+                Out += (13 as Character)
+            Else If Esc == 116
+                Out += (9 as Character)
+            Else If Esc == 117
+                If St.Pos + 3 > St.Len
+                    Give 4
+                End If
+                Cp = 0
+                K = 0
+                Loop while K < 4
+                    D = Hex_Digit(St.Src[St.Pos + K])
+                    If D < 0
+                        Give 4
+                    End If
+                    Cp = (Cp LSL 4) | (D as Unsigned_32)
+                    K = K + 1
+                End Loop
+                St.Pos = St.Pos + 4
+                Append_Utf8(Out, Cp)
+            Else
+                Give 4
+            End If
+        Else
+            Out += (Ch as Character)
+            St.Pos = St.Pos + 1
+        End If
+    End Loop
+    Give 1
+End Parse_String_Into
+
+Block Parse_Number Takes
+    Mut St  : Parser_State
+    Mut Doc : Document
+Produces Signed_32 or Json_Error
+Declares
+    Neg        : Boolean = False
+    Is_Float   : Boolean = False
+    Int_Acc    : Signed_64 = 0
+    Float_Acc  : Float_64 = 0.0
+    Frac_Div   : Float_64 = 10.0
+    Exp_Neg    : Boolean = False
+    Exp_Val    : Signed_64 = 0
+    Has_Digits : Boolean = False
+    Ch         : Unsigned_8
+    Pow10      : Float_64 = 1.0
+    K          : Signed_64 = 0
+Implements
+    If St.Pos <= St.Len And St.Src[St.Pos] == 45
+        Neg = True
+        St.Pos = St.Pos + 1
+    End If
+    Loop while St.Pos <= St.Len
+        Ch = St.Src[St.Pos]
+        If Ch >= 48 And Ch <= 57
+            Has_Digits = True
+            Int_Acc = (Int_Acc * 10) + ((Ch - 48) as Signed_64)
+            Float_Acc = (Float_Acc * 10.0) + ((Ch - 48) as Float_64)
+            St.Pos = St.Pos + 1
+        Else
+            Exit
+        End If
+    End Loop
+    If Not Has_Digits
+        Give Json_Error.Err_Invalid_Number
+    End If
+    If St.Pos <= St.Len And St.Src[St.Pos] == 46
+        Is_Float = True
+        St.Pos = St.Pos + 1
+        Has_Digits = False
+        Loop while St.Pos <= St.Len
+            Ch = St.Src[St.Pos]
+            If Ch >= 48 And Ch <= 57
+                Has_Digits = True
+                Float_Acc = Float_Acc + (((Ch - 48) as Float_64) / Frac_Div)
+                Frac_Div = Frac_Div * 10.0
+                St.Pos = St.Pos + 1
+            Else
+                Exit
+            End If
+        End Loop
+        If Not Has_Digits
+            Give Json_Error.Err_Invalid_Number
+        End If
+    End If
+    If St.Pos <= St.Len And (St.Src[St.Pos] == 101 Or St.Src[St.Pos] == 69)
+        Is_Float = True
+        St.Pos = St.Pos + 1
+        If St.Pos <= St.Len And (St.Src[St.Pos] == 45 Or St.Src[St.Pos] == 43)
+            Exp_Neg = St.Src[St.Pos] == 45
+            St.Pos = St.Pos + 1
+        End If
+        Has_Digits = False
+        Loop while St.Pos <= St.Len
+            Ch = St.Src[St.Pos]
+            If Ch >= 48 And Ch <= 57
+                Has_Digits = True
+                Exp_Val = (Exp_Val * 10) + ((Ch - 48) as Signed_64)
+                St.Pos = St.Pos + 1
+            Else
+                Exit
+            End If
+        End Loop
+        If Not Has_Digits
+            Give Json_Error.Err_Invalid_Number
+        End If
+        Loop while K < Exp_Val
+            Pow10 = Pow10 * 10.0
+            K = K + 1
+        End Loop
+        If Exp_Neg
+            Float_Acc = Float_Acc / Pow10
+        Else
+            Float_Acc = Float_Acc * Pow10
+        End If
+    End If
+    If Is_Float
+        If Neg
+            Give Doc.Make_Float(-Float_Acc)
+        Else
+            Give Doc.Make_Float(Float_Acc)
+        End If
+    Else
+        If Neg
+            Give Doc.Make_Int(-Int_Acc)
+        Else
+            Give Doc.Make_Int(Int_Acc)
+        End If
+    End If
+End Parse_Number
+
+Block Parse_Value Takes
+    Mut St  : Parser_State
+    Mut Doc : Document
+    Depth   : Signed_32
+Produces Signed_32 or Json_Error
+Declares
+    Ch       : Unsigned_8
+    S        : Text
+    Obj_Id   : Signed_32
+    Arr_Id   : Signed_32
+    Child_Id : Signed_32
+    Empty_T  : Text
+    Key      : Text
+    Rc       : Signed_32
+    Err_Code : Signed_32 = 0
+Implements
+    If Depth > 64
+        Give Json_Error.Err_Depth_Exceeded
+    End If
+    Skip_Ws(St)
+    If St.Pos > St.Len
+        Give Json_Error.Err_Unexpected_Eof
+    End If
+    Ch = St.Src[St.Pos]
+
+    If Ch == 34
+        Rc = Parse_String_Into(St, S)
+        If Rc == 1
+            Give Json_Error.Err_Unexpected_Eof
+        Else If Rc == 4
+            Give Json_Error.Err_Invalid_Escape
+        Else If Rc != 0
+            Give Json_Error.Err_Invalid_Syntax
+        End If
+        Give Doc.Make_Text(S)
+    End If
+
+    If Ch == 123
+        Obj_Id = Doc.Make_Object()
+        St.Pos = St.Pos + 1
+        Skip_Ws(St)
+        If St.Pos <= St.Len And St.Src[St.Pos] == 125
+            St.Pos = St.Pos + 1
+            Give Obj_Id
+        End If
+        Loop
+            Skip_Ws(St)
+            Key = Copy Empty_T
+            Rc = Parse_String_Into(St, Key)
+            If Rc != 0
+                Err_Code = Rc
+                Exit
+            End If
+            Skip_Ws(St)
+            If St.Pos > St.Len Or St.Src[St.Pos] != 58
+                Err_Code = 2
+                Exit
+            End If
+            St.Pos = St.Pos + 1
+            Child_Id = try Parse_Value(St, Doc, Depth + 1)
+            Set_Entry(Doc, Obj_Id, Key, Child_Id)
+            Skip_Ws(St)
+            If St.Pos > St.Len
+                Err_Code = 1
+                Exit
+            End If
+            If St.Src[St.Pos] == 44
+                St.Pos = St.Pos + 1
+            Else If St.Src[St.Pos] == 125
+                St.Pos = St.Pos + 1
+                Exit
+            Else
+                Err_Code = 2
+                Exit
+            End If
+        End Loop
+        If Err_Code == 1
+            Give Json_Error.Err_Unexpected_Eof
+        Else If Err_Code == 4
+            Give Json_Error.Err_Invalid_Escape
+        Else If Err_Code != 0
+            Give Json_Error.Err_Invalid_Syntax
+        End If
+        Give Obj_Id
+    End If
+
+    If Ch == 91
+        Arr_Id = Doc.Make_Array()
+        St.Pos = St.Pos + 1
+        Skip_Ws(St)
+        If St.Pos <= St.Len And St.Src[St.Pos] == 93
+            St.Pos = St.Pos + 1
+            Give Arr_Id
+        End If
+        Loop
+            Child_Id = try Parse_Value(St, Doc, Depth + 1)
+            Link_Child(Doc, Arr_Id, Child_Id)
+            Skip_Ws(St)
+            If St.Pos > St.Len
+                Err_Code = 1
+                Exit
+            End If
+            If St.Src[St.Pos] == 44
+                St.Pos = St.Pos + 1
+            Else If St.Src[St.Pos] == 93
+                St.Pos = St.Pos + 1
+                Exit
+            Else
+                Err_Code = 2
+                Exit
+            End If
+        End Loop
+        If Err_Code == 1
+            Give Json_Error.Err_Unexpected_Eof
+        Else If Err_Code != 0
+            Give Json_Error.Err_Invalid_Syntax
+        End If
+        Give Arr_Id
+    End If
+
+    If Ch == 116
+        If St.Pos + 3 <= St.Len And St.Src[St.Pos + 1] == 114 And St.Src[St.Pos + 2] == 117 And St.Src[St.Pos + 3] == 101
+            St.Pos = St.Pos + 4
+            Give Doc.Make_Bool(True)
+        End If
+        Give Json_Error.Err_Invalid_Syntax
+    End If
+
+    If Ch == 102
+        If St.Pos + 4 <= St.Len And St.Src[St.Pos + 1] == 97 And St.Src[St.Pos + 2] == 108 And St.Src[St.Pos + 3] == 115 And St.Src[St.Pos + 4] == 101
+            St.Pos = St.Pos + 5
+            Give Doc.Make_Bool(False)
+        End If
+        Give Json_Error.Err_Invalid_Syntax
+    End If
+
+    If Ch == 110
+        If St.Pos + 3 <= St.Len And St.Src[St.Pos + 1] == 117 And St.Src[St.Pos + 2] == 108 And St.Src[St.Pos + 3] == 108
+            St.Pos = St.Pos + 4
+            Give Doc.Make_Null()
+        End If
+        Give Json_Error.Err_Invalid_Syntax
+    End If
+
+    If Ch == 45 Or (Ch >= 48 And Ch <= 57)
+        Give Parse_Number(St, Doc)
+    End If
+
+    Give Json_Error.Err_Invalid_Syntax
+End Parse_Value
+
+Block Parse Takes
+    Raw : Text
+Produces Document or Json_Error
+Declares
+    St  : Parser_State
+    Doc : Document
+Implements
+    Init_Vectors(Doc)
+    St.Src = Copy Raw
+    St.Pos = 1
+    St.Len = St.Src.Length
+    Doc.Root = try Parse_Value(St, Doc, 0)
+    Skip_Ws(St)
+    If St.Pos <= St.Len
+        Give Json_Error.Err_Invalid_Syntax
+    End If
+    Give Doc
+End Parse
+
+Block Escape_String Takes
+    S       : Text
+    Mut Out : Text
+Declares
+    I  : Unsigned_64 = 1
+    Ch : Unsigned_8
+Implements
+    Out += (34 as Character)
+    Loop while I <= S.Length
+        Ch = S[I]
+        If Ch == 34
+            Out += "\\\""
+        Else If Ch == 92
+            Out += "\\\\"
+        Else If Ch == 10
+            Out += "\\n"
+        Else If Ch == 13
+            Out += "\\r"
+        Else If Ch == 9
+            Out += "\\t"
+        Else If Ch == 8
+            Out += "\\b"
+        Else If Ch == 12
+            Out += "\\f"
+        Else
+            Out += (Ch as Character)
+        End If
+        I = I + 1
+    End Loop
+    Out += (34 as Character)
+End Escape_String
+
+Block Append_Int Takes
+    Mut Out : Text
+    Val     : Signed_64
+Declares
+    U      : Unsigned_64
+    Digits : Unsigned_8 Vector = {}
+    I      : Unsigned_64
+Implements
+    If Val == 0
+        Out += (48 as Character)
+    Else
+        If Val < 0
+            Out += (45 as Character)
+            U = (-Val) as Unsigned_64
+        Else
+            U = Val as Unsigned_64
+        End If
+        Loop while U > 0
+            Digits.Push(((U % 10) + 48) as Unsigned_8)
+            U = U / 10
+        End Loop
+        I = Digits.Length
+        Loop while I >= 1
+            Out += (Digits[I] as Character)
+            I = I - 1
+        End Loop
+    End If
+End Append_Int
+
+Block Append_Float Takes
+    Mut Out : Text
+    Val     : Float_64
+Declares
+    V         : Float_64
+    Whole     : Signed_64
+    Frac      : Float_64
+    Frac_Int  : Signed_64
+    Div       : Signed_64 = 100000
+    D         : Signed_64
+Implements
+    V = Val
+    If V < 0.0
+        Out += (45 as Character)
+        V = -V
+    End If
+    Whole = V as Signed_64
+    Append_Int(Out, Whole)
+    Frac = V - (Whole as Float_64)
+    Frac_Int = ((Frac * 1000000.0) + 0.5) as Signed_64
+    If Frac_Int > 0
+        Out += (46 as Character)
+        Loop while Div >= 1 And Frac_Int > 0
+            D = (Frac_Int / Div) % 10
+            Out += ((D + 48) as Character)
+            Frac_Int = Frac_Int - (D * Div)
+            Div = Div / 10
+        End Loop
+    End If
+End Append_Float
+
+Block Stringify_Node Takes
+    Mut Doc : Document
+    Node_Id : Signed_32
+    Mut Out : Text
+Declares
+    K     : Signed_32
+    Cur   : Signed_32
+    First : Boolean = True
+    Tmp_S : Text
+    Empty : Text
+    Off   : Unsigned_64
+    Len   : Unsigned_64
+    I     : Unsigned_64
+Implements
+    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > Doc.Kinds.Length
+        Out += "null"
+    Else
+        K = Doc.Kinds[Node_Id]
+        If K == 0
+            Out += "null"
+        Else If K == 1
+            If Doc.Bools[Node_Id]
+                Out += "true"
+            Else
+                Out += "false"
+            End If
+        Else If K == 2
+            Append_Int(Out, Doc.Ints[Node_Id])
+        Else If K == 3
+            Append_Float(Out, Doc.Floats[Node_Id])
+        Else If K == 4
+            Tmp_S = Copy Empty
+            Off = Doc.Str_Offs[Node_Id]
+            Len = Doc.Str_Lens[Node_Id]
+            I = 0
+            Loop while I < Len
+                Tmp_S += (Doc.Strings[Off + I] as Character)
+                I = I + 1
+            End Loop
+            Escape_String(Tmp_S, Out)
+        Else If K == 5
+            Out += "["
+            Cur = Doc.First_Childs[Node_Id]
+            Loop while Cur > 0
+                If Not First
+                    Out += ","
+                End If
+                First = False
+                Stringify_Node(Doc, Cur, Out)
+                Cur = Doc.Next_Sibs[Cur]
+            End Loop
+            Out += "]"
+        Else If K == 6
+            Out += "{"
+            Cur = Doc.First_Childs[Node_Id]
+            Loop while Cur > 0
+                If Not First
+                    Out += ","
+                End If
+                First = False
+                Tmp_S = Copy Empty
+                Off = Doc.Key_Offs[Cur]
+                Len = Doc.Key_Lens[Cur]
+                I = 0
+                Loop while I < Len
+                    Tmp_S += (Doc.Strings[Off + I] as Character)
+                    I = I + 1
+                End Loop
+                Escape_String(Tmp_S, Out)
+                Out += ":"
+                Stringify_Node(Doc, Cur, Out)
+                Cur = Doc.Next_Sibs[Cur]
+            End Loop
+            Out += "}"
+        End If
+    End If
+End Stringify_Node
+
+Block Stringify Takes
+    Mut This : Document
+    Node_Id  : Signed_32
+Produces Text
+Declares
+    Out : Text
+Implements
+    Stringify_Node(This, Node_Id, Out)
+    Give Out
+End Stringify

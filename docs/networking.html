@@ -1,0 +1,151 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Networking &amp; WSocket · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter pages…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html">Getting started</a><a href="learn.html">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html" class="on">Networking &amp; WSocket</a><a class="sub" href="#overview">Architecture</a><a class="sub" href="#net">Net (TCP / UDP / Poller)</a><a class="sub" href="#wsocket">WSocket (WebSockets)</a><a class="sub" href="#http">Http, Http2 &amp; Tls</a><a class="sub" href="#json-crypto">Json &amp; Crypto / Auth</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler &amp; targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article>
+<h1>Networking &amp; WSocket</h1>
+<p class="lead">RAII TCP/UDP/TLS sockets, non-blocking event polling, RFC 6455 WebSockets (<code>WSocket</code>), HTTP/1.1 &amp; HTTP/2, JSON, and cryptography primitives in pure Loom.</p>
+
+<h2 id="overview">1 · Architecture</h2>
+<p>Loom's networking stack lowers low-level socket and readiness primitives directly to host POSIX ABI calls (<code>socket</code>, <code>bind</code>, <code>connect</code>, <code>listen</code>, <code>accept</code>, <code>send</code>, <code>recv</code>, <code>poll</code>, <code>fcntl</code>, <code>close</code>) and dynamically dispatches TLS via OpenSSL / macOS Security. On top of those primitives, Loom's standard library provides memory-safe, RAII-managed modules:</p>
+<ul>
+<li><code>Net</code> — <code>Tcp_Listener</code>, <code>Tcp_Stream</code>, <code>Udp_Socket</code>, <code>Tls_Stream</code>, <code>Poller</code>, and DNS resolution with automatic <code>Drop</code> cleanup.</li>
+<li><code>WSocket</code> — Full RFC 6455 WebSocket server upgrade &amp; client handshake, text/binary framing, Ping/Pong, and close handling.</li>
+<li><code>Http</code>, <code>Http2</code> &amp; <code>Tls</code> — HTTP/1.1, HTTP/2 (RFC 9113 + HPACK), and ALPN-negotiated TLS.</li>
+<li><code>Json</code> &amp; <code>Crypto</code> — Arena-backed JSON parser/serializer, SHA-256/512, HMAC, constant-time equality, CSPRNG/UUIDv4, and HS256 JWTs.</li>
+</ul>
+
+<h2 id="net">2 · Module <code>Net</code> (TCP, UDP, TLS &amp; Poller)</h2>
+<table>
+<tr><th>Type / Function</th><th>Key Operations</th></tr>
+<tr><td><code>Net.Tcp_Listener</code></td><td><code>Bind(Host, Port)</code>, <code>Accept()</code>, <code>Set_Reuse_Addr</code>, <code>Set_Nonblocking</code>, <code>Close()</code></td></tr>
+<tr><td><code>Net.Tcp_Stream</code></td><td><code>Connect(Host, Port)</code>, <code>Connect_Timeout_MS</code>, <code>Send</code>, <code>Send_All</code>, <code>Send_Slice</code>, <code>Receive</code>, <code>Receive_Exactly</code>, <code>Shutdown</code>, <code>Close()</code></td></tr>
+<tr><td><code>Net.Udp_Socket</code></td><td><code>Bind</code>, <code>Connect</code>, <code>Send</code>, <code>Send_To</code>, <code>Receive_From</code>, <code>Set_Broadcast</code>, <code>Close()</code></td></tr>
+<tr><td><code>Net.Tls_Stream</code></td><td><code>Connect(Host, Port)</code>, <code>Connect_With_ALPN</code>, <code>Send</code>, <code>Receive</code>, <code>Get_Alpn</code>, <code>Close()</code></td></tr>
+<tr><td><code>Net.Poller</code></td><td><code>Init()</code>, <code>Add(Fd, Events)</code>, <code>Remove(Fd)</code>, <code>Wait_MS(Timeout)</code>, <code>Ready_Fd(i)</code>, <code>Ready_Events(i)</code></td></tr>
+</table>
+
+<h3>Example: TCP Echo Server</h3>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Listener : Net.Tcp_Listener
+    Client : Net.Tcp_Stream
+    Msg : Text
+Implements
+    Listener = Net.Tcp_Listener.Bind("127.0.0.1", 8080).On_Error(Panic)
+    Print("TCP Echo Server listening on 127.0.0.1:8080")
+    Loop
+        Client = Listener.Accept().On_Error(Panic)
+        Msg = Client.Receive(4096).On_Error(Panic)
+        Client.Send_All(Msg).On_Error(Panic)
+        Client.Close()
+    End Loop
+End Main</code></pre>
+
+<h2 id="wsocket">3 · Module <code>WSocket</code> (RFC 6455 WebSockets)</h2>
+<p><code>WSocket</code> provides clean server and client WebSocket support on top of <code>Net.Tcp_Stream</code>. Frames are decoded into <code>WSocket.Message</code> (<code>Msg_Kind : WSocket.Kind</code>, <code>Payload : Text</code>, <code>Data : Unsigned_8 Vector</code>).</p>
+<table>
+<tr><th>API</th><th>Description</th></tr>
+<tr><td><code>WSocket.Upgrade(Stream, Request_Text)</code></td><td>Validates HTTP <code>Sec-WebSocket-Key</code>, computes SHA-1 + Base64 <code>Sec-WebSocket-Accept</code>, and sends <code>101 Switching Protocols</code>.</td></tr>
+<tr><td><code>WSocket.Connect(Host, Port, Path)</code></td><td>Connects to a WebSocket server and performs the RFC 6455 client opening handshake.</td></tr>
+<tr><td><code>WSocket.Send(Sock, Text_Msg)</code></td><td>Sends a UTF-8 text frame (masked automatically for clients).</td></tr>
+<tr><td><code>WSocket.Send_Binary(Sock, Bytes)</code></td><td>Sends a binary <code>Unsigned_8 Slice</code> frame.</td></tr>
+<tr><td><code>WSocket.Send_Ping(Sock, Text_Msg)</code> / <code>Send_Pong</code></td><td>Sends WebSocket control heartbeat frames.</td></tr>
+<tr><td><code>WSocket.Receive(Sock)</code></td><td>Reads and unmasks the next frame into <code>WSocket.Message</code> (<code>Kind_Text</code>, <code>Kind_Binary</code>, <code>Kind_Close</code>, <code>Kind_Ping</code>, <code>Kind_Pong</code>).</td></tr>
+<tr><td><code>WSocket.Close(Sock)</code></td><td>Sends a close frame and closes the underlying TCP stream.</td></tr>
+</table>
+
+<h3>Example: WebSocket Echo Server</h3>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Listener : Net.Tcp_Listener
+    Stream : Net.Tcp_Stream
+    Req : Text
+    Sock : WSocket.Socket
+    Msg : WSocket.Message
+Implements
+    Listener = Net.Tcp_Listener.Bind("127.0.0.1", 9001).On_Error(Panic)
+    Print("WSocket server ready on ws://127.0.0.1:9001")
+    Loop
+        Stream = Listener.Accept().On_Error(Panic)
+        Req = Stream.Receive(4096).On_Error(Panic)
+        Sock = WSocket.Upgrade(Stream, Req).On_Error(Panic)
+        Msg = WSocket.Receive(Sock).On_Error(Panic)
+        If Msg.Msg_Kind == WSocket.Kind.Kind_Text
+            WSocket.Send(Sock, "Echo: " + Msg.Payload).On_Error(Panic)
+        End If
+        WSocket.Close(Sock)
+    End Loop
+End Main</code></pre>
+
+<h3>Example: WebSocket Client</h3>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Sock : WSocket.Socket
+    Reply : WSocket.Message
+Implements
+    Sock = WSocket.Connect("127.0.0.1", 9001, "/").On_Error(Panic)
+    WSocket.Send(Sock, "Hello from Loom WSocket!").On_Error(Panic)
+    Reply = WSocket.Receive(Sock).On_Error(Panic)
+    Print(Reply.Payload)
+    WSocket.Close(Sock)
+End Main</code></pre>
+
+<h2 id="http">4 · Modules <code>Http</code>, <code>Http2</code> &amp; <code>Tls</code></h2>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Resp : Response
+Implements
+    Resp = Http.Get("https://example.com/")
+    Print("Status: &lt;Resp.Status&gt; &lt;Resp.Status_Text&gt;")
+    Print(Resp.Body)
+End Main</code></pre>
+
+<h2 id="json-crypto">5 · Data Encoding (<code>Json</code>) &amp; Auth (<code>Crypto</code>)</h2>
+<p>Loom's <code>Json</code> module uses an arena-backed <code>Json.Document</code> with zero-allocation string slicing, while <code>Crypto</code> provides cryptographic hashing, HMAC, constant-time comparison, CSPRNG random bytes/UUIDv4, and HS256 JWT signing &amp; verification. All stdlib modules are built in—no <code>Import</code> required.</p>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Raw : Text
+    Msg : Text
+    Key : Text
+    Hdr : Text
+    Sub : Text
+    Doc : Json.Document
+    Digest : Text
+    Tok : Text
+    Payload : Text
+Implements
+    Raw += "{\"user\":\"ada\",\"role\":\"admin\"}"
+    Msg += "hello loom"
+    Key += "super-secret-key"
+    Hdr += "{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
+    Sub += "{\"sub\":\"ada\"}"
+    Doc = Json.Parse(Raw).On_Error(Panic)
+    Print(Json.As_Text(Doc, Json.Get(Doc, 1, "user")).On_Error(Panic))
+
+    Digest = Crypto.Sha256_Hex(Msg).On_Error(Panic)
+    Tok = Crypto.Jwt_Sign_HS256(Hdr, Sub, Key).On_Error(Panic)
+    Payload = Crypto.Jwt_Verify_HS256(Tok, Key).On_Error(Panic)
+    Print("SHA-256: &lt;Digest&gt;, JWT payload=&lt;Payload&gt;")
+End Main</code></pre>
+
+<div class="pn"><a href="rp2040.html"><small>Previous</small>RP2040 Tutorials</a><a href="lasm.html" style="text-align:right"><small>Next</small>Loom-LASM Tutorials</a></div>
+</article></main><script>
+const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow|On_Error|Panic)\b/g;
+const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type|Response)\b/g;
+document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
+const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+while(m=re.exec(s)){let x=m[0],e=E(x);
+if(m[1])o.push('<span class=c>'+e+'</span>');else if(m[2])o.push('<span class=s>'+e+'</span>');else if(m[3])o.push('<span class=n>'+e+'</span>');
+else if(m[4]){K.lastIndex=0;T.lastIndex=0;o.push(K.test(x)?'<span class=k>'+e+'</span>':T.test(x)?'<span class=t>'+e+'</span>':e)}else o.push(e)}
+el.innerHTML=o.join('')});
+document.querySelectorAll('pre').forEach(p=>{const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard.writeText(p.innerText.replace(/Copy$/,'').trimEnd());b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};p.appendChild(b)});
+const q=document.getElementById('q');q&&q.addEventListener('input',()=>{const v=q.value.toLowerCase();document.querySelectorAll('.side a').forEach(a=>a.style.display=a.textContent.toLowerCase().includes(v)?'':'none')});
+document.getElementById('mb')&&(mb.onclick=()=>document.body.classList.toggle('o'));
+</script></body></html>

@@ -19,6 +19,10 @@
 
 #define LOOM_TASK_MAGIC 0x4C4F4F4D5441534BULL /* "LOOMTASK" */
 
+#define LOOM_TASK_INLINE_BYTES 64
+#define LOOM_TASK_FREELIST_MAX 4096
+#define LOOM_MAX_WORKERS 64
+
 struct LoomTask {
     uint64_t magic;
     _Atomic(uint32_t) state;
@@ -27,6 +31,10 @@ struct LoomTask {
     size_t args_size;
     void* result;
     size_t result_size;
+    uint8_t inline_args[LOOM_TASK_INLINE_BYTES];
+    uint8_t inline_result[LOOM_TASK_INLINE_BYTES];
+    bool args_heap;
+    bool result_heap;
     pthread_mutex_t lock;
     pthread_cond_t cond;
     struct LoomTask* next;
@@ -39,16 +47,22 @@ struct LoomTask {
 typedef struct {
     LoomTask* queue_head;
     LoomTask* queue_tail;
+    LoomTask* free_head;
+    int free_count;
+    int queued_count;
     pthread_mutex_t queue_mutex;
     pthread_cond_t queue_cond;
     bool shutdown;
     int worker_count;
-    pthread_t workers[32];
+    pthread_t workers[LOOM_MAX_WORKERS];
 } LoomThreadPool;
 
 static LoomThreadPool g_pool = {
     .queue_head = NULL,
     .queue_tail = NULL,
+    .free_head = NULL,
+    .free_count = 0,
+    .queued_count = 0,
     .queue_mutex = PTHREAD_MUTEX_INITIALIZER,
     .queue_cond = PTHREAD_COND_INITIALIZER,
     .shutdown = false,
@@ -133,6 +147,54 @@ static bool loom_parallel_worker_run(void) {
     return true;
 }
 
+static void loom_execute_task(LoomTask* task) {
+    pthread_mutex_lock(&task->lock);
+    if (task->state == LOOM_TASK_CANCELLED) {
+        if (task->counted_as_user_task) {
+            atomic_fetch_sub_explicit(&g_user_tasks_outstanding, 1, memory_order_release);
+            task->counted_as_user_task = false;
+        }
+        task->worker_done = true;
+        pthread_cond_broadcast(&task->cond);
+        pthread_mutex_unlock(&task->lock);
+        return;
+    }
+    task->state = LOOM_TASK_RUNNING;
+    pthread_mutex_unlock(&task->lock);
+
+    int prev_worker = g_inside_loom_worker;
+    g_inside_loom_worker = 1;
+    task->entry(task->args, task->result);
+    g_inside_loom_worker = prev_worker;
+
+    pthread_mutex_lock(&task->lock);
+    if (task->state != LOOM_TASK_CANCELLED) {
+        task->state = LOOM_TASK_COMPLETED;
+    }
+    if (task->counted_as_user_task) {
+        atomic_fetch_sub_explicit(&g_user_tasks_outstanding, 1, memory_order_release);
+        task->counted_as_user_task = false;
+    }
+    task->worker_done = true;
+    pthread_cond_broadcast(&task->cond);
+    pthread_mutex_unlock(&task->lock);
+}
+
+static bool loom_try_help_one_task(void) {
+    pthread_mutex_lock(&g_pool.queue_mutex);
+    LoomTask* next_task = g_pool.queue_head;
+    if (next_task) {
+        g_pool.queue_head = next_task->next;
+        if (!g_pool.queue_head) g_pool.queue_tail = NULL;
+        next_task->next = NULL;
+        if (g_pool.queued_count > 0) g_pool.queued_count--;
+    }
+    pthread_mutex_unlock(&g_pool.queue_mutex);
+    if (!next_task) return false;
+    loom_execute_task(next_task);
+    return true;
+}
+
 static void* loom_worker_thread(void* arg) {
     (void)arg;
     while (1) {
@@ -163,40 +225,12 @@ static void* loom_worker_thread(void* arg) {
             g_pool.queue_head = task->next;
             if (!g_pool.queue_head) g_pool.queue_tail = NULL;
             task->next = NULL;
+            if (g_pool.queued_count > 0) g_pool.queued_count--;
         }
         pthread_mutex_unlock(&g_pool.queue_mutex);
 
         if (task) {
-            pthread_mutex_lock(&task->lock);
-            if (task->state == LOOM_TASK_CANCELLED) {
-                if (task->counted_as_user_task) {
-                    atomic_fetch_sub_explicit(&g_user_tasks_outstanding, 1, memory_order_release);
-                    task->counted_as_user_task = false;
-                }
-                task->worker_done = true;
-                pthread_cond_broadcast(&task->cond);
-                pthread_mutex_unlock(&task->lock);
-                continue;
-            }
-            task->state = LOOM_TASK_RUNNING;
-            pthread_mutex_unlock(&task->lock);
-
-            /* Execute target task procedure */
-            g_inside_loom_worker = 1;
-            task->entry(task->args, task->result);
-            g_inside_loom_worker = 0;
-
-            pthread_mutex_lock(&task->lock);
-            if (task->state != LOOM_TASK_CANCELLED) {
-                task->state = LOOM_TASK_COMPLETED;
-            }
-            if (task->counted_as_user_task) {
-                atomic_fetch_sub_explicit(&g_user_tasks_outstanding, 1, memory_order_release);
-                task->counted_as_user_task = false;
-            }
-            task->worker_done = true;
-            pthread_cond_broadcast(&task->cond);
-            pthread_mutex_unlock(&task->lock);
+            loom_execute_task(task);
         }
     }
     return NULL;
@@ -336,12 +370,48 @@ static void loom_init_thread_pool(void) {
     }
 }
 
+static void loom_recycle_task(LoomTask* task) {
+    if (task->args_heap && task->args) free(task->args);
+    if (task->result_heap && task->result) free(task->result);
+    task->args = NULL;
+    task->result = NULL;
+    task->args_heap = false;
+    task->result_heap = false;
+
+    pthread_mutex_lock(&g_pool.queue_mutex);
+    if (g_pool.free_count < LOOM_TASK_FREELIST_MAX) {
+        task->next = g_pool.free_head;
+        g_pool.free_head = task;
+        g_pool.free_count++;
+        pthread_mutex_unlock(&g_pool.queue_mutex);
+        return;
+    }
+    pthread_mutex_unlock(&g_pool.queue_mutex);
+    pthread_mutex_destroy(&task->lock);
+    pthread_cond_destroy(&task->cond);
+    free(task);
+}
+
 LoomTask* loom_task_spawn(LoomTaskFn entry, void* args, size_t args_size, size_t result_size) {
     if (!entry || (args_size > 0 && !args)) loom_runtime_abort("invalid task entry or argument buffer");
     loom_init_thread_pool();
 
-    LoomTask* task = (LoomTask*)malloc(sizeof(LoomTask));
-    if (!task) loom_runtime_abort("could not allocate task handle");
+    LoomTask* task = NULL;
+    pthread_mutex_lock(&g_pool.queue_mutex);
+    if (g_pool.free_head) {
+        task = g_pool.free_head;
+        g_pool.free_head = task->next;
+        g_pool.free_count--;
+    }
+    pthread_mutex_unlock(&g_pool.queue_mutex);
+
+    if (!task) {
+        task = (LoomTask*)malloc(sizeof(LoomTask));
+        if (!task) loom_runtime_abort("could not allocate task handle");
+        if (pthread_mutex_init(&task->lock, NULL) != 0 || pthread_cond_init(&task->cond, NULL) != 0) {
+            loom_runtime_abort("could not initialize task synchronization primitives");
+        }
+    }
 
     task->magic = LOOM_TASK_MAGIC;
     task->state = LOOM_TASK_PENDING;
@@ -351,29 +421,37 @@ LoomTask* loom_task_spawn(LoomTaskFn entry, void* args, size_t args_size, size_t
     task->next = NULL;
     task->worker_done = false;
     task->counted_as_user_task = true;
+    task->args_heap = false;
+    task->result_heap = false;
     atomic_fetch_add_explicit(&g_user_tasks_outstanding, 1, memory_order_release);
 
     if (args_size > 0 && args) {
-        task->args = malloc(args_size);
-        if (!task->args) loom_runtime_abort("could not allocate task arguments");
+        if (args_size <= LOOM_TASK_INLINE_BYTES) {
+            task->args = task->inline_args;
+        } else {
+            task->args = malloc(args_size);
+            if (!task->args) loom_runtime_abort("could not allocate task arguments");
+            task->args_heap = true;
+        }
         memcpy(task->args, args, args_size);
     } else {
         task->args = NULL;
     }
 
     if (result_size > 0) {
-        task->result = malloc(result_size);
-        if (!task->result) loom_runtime_abort("could not allocate task result");
+        if (result_size <= LOOM_TASK_INLINE_BYTES) {
+            task->result = task->inline_result;
+        } else {
+            task->result = malloc(result_size);
+            if (!task->result) loom_runtime_abort("could not allocate task result");
+            task->result_heap = true;
+        }
         memset(task->result, 0, result_size);
     } else {
         task->result = NULL;
     }
 
-    if (pthread_mutex_init(&task->lock, NULL) != 0 || pthread_cond_init(&task->cond, NULL) != 0) {
-        loom_runtime_abort("could not initialize task synchronization primitives");
-    }
-
-    /* Enqueue task */
+    /* Enqueue task and scale workers under heavy backend load */
     pthread_mutex_lock(&g_pool.queue_mutex);
     if (g_pool.queue_tail) {
         g_pool.queue_tail->next = task;
@@ -381,6 +459,12 @@ LoomTask* loom_task_spawn(LoomTaskFn entry, void* args, size_t args_size, size_t
     } else {
         g_pool.queue_head = task;
         g_pool.queue_tail = task;
+    }
+    g_pool.queued_count++;
+    if (g_pool.queued_count > g_pool.worker_count * 2 && g_pool.worker_count < LOOM_MAX_WORKERS) {
+        if (pthread_create(&g_pool.workers[g_pool.worker_count], NULL, loom_worker_thread, NULL) == 0) {
+            g_pool.worker_count++;
+        }
     }
     pthread_cond_signal(&g_pool.queue_cond);
     pthread_mutex_unlock(&g_pool.queue_mutex);
@@ -405,7 +489,20 @@ void loom_task_join(LoomTask* task, void* result_out) {
 
     while (task->state != LOOM_TASK_COMPLETED && task->state != LOOM_TASK_FAILED &&
            (task->state != LOOM_TASK_CANCELLED || !task->worker_done)) {
-        pthread_cond_wait(&task->cond, &task->lock);
+        if (task->state == LOOM_TASK_PENDING) {
+            pthread_mutex_unlock(&task->lock);
+            if (!loom_try_help_one_task()) {
+                pthread_mutex_lock(&task->lock);
+                if (task->state != LOOM_TASK_COMPLETED && task->state != LOOM_TASK_FAILED &&
+                    (task->state != LOOM_TASK_CANCELLED || !task->worker_done)) {
+                    pthread_cond_wait(&task->cond, &task->lock);
+                }
+            } else {
+                pthread_mutex_lock(&task->lock);
+            }
+        } else {
+            pthread_cond_wait(&task->cond, &task->lock);
+        }
     }
 
     if (result_out && task->result && task->result_size > 0) {
@@ -416,12 +513,7 @@ void loom_task_join(LoomTask* task, void* result_out) {
     task->magic = 0; /* Invalidate magic to prevent double join */
     pthread_mutex_unlock(&task->lock);
 
-    /* Free task allocations */
-    if (task->args) free(task->args);
-    if (task->result) free(task->result);
-    pthread_mutex_destroy(&task->lock);
-    pthread_cond_destroy(&task->cond);
-    free(task);
+    loom_recycle_task(task);
 }
 
 void loom_task_cancel(LoomTask* task) {
@@ -468,12 +560,7 @@ int loom_task_join_timeout(LoomTask* task, void* result_out, uint64_t timeout_ms
         task->state = LOOM_TASK_JOINED;
         task->magic = 0;
         pthread_mutex_unlock(&task->lock);
-
-        if (task->args) free(task->args);
-        if (task->result) free(task->result);
-        pthread_mutex_destroy(&task->lock);
-        pthread_cond_destroy(&task->cond);
-        free(task);
+        loom_recycle_task(task);
         return 0; /* Success */
     }
 
@@ -481,12 +568,7 @@ int loom_task_join_timeout(LoomTask* task, void* result_out, uint64_t timeout_ms
         task->state = LOOM_TASK_JOINED;
         task->magic = 0;
         pthread_mutex_unlock(&task->lock);
-
-        if (task->args) free(task->args);
-        if (task->result) free(task->result);
-        pthread_mutex_destroy(&task->lock);
-        pthread_cond_destroy(&task->cond);
-        free(task);
+        loom_recycle_task(task);
         return 2; /* Task failed / cancelled */
     }
 

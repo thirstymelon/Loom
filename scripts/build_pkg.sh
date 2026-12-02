@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="$REPO_ROOT/build"
-VERSION="1.5.0"
+VERSION="1.7.0"
 
 TARGET_FILTER="${1:-all}"
 
@@ -28,7 +28,7 @@ fi
 chmod 755 "$REPO_ROOT/bin/loom" "$REPO_ROOT/bin/loomc"
 
 echo "=== Packaging VS Code extension ==="
-(cd "$REPO_ROOT/vscode-loom" && npx --yes @vscode/vsce package -o Loom-1.5.0.vsix --allow-missing-repository --no-git-tag-version)
+(cd "$REPO_ROOT/vscode-loom" && npx --yes @vscode/vsce package -o Loom-1.7.0.vsix --allow-missing-repository --no-git-tag-version)
 
 # The compilers link against Homebrew's Z3 and zstd dylibs. Bundle those
 # runtime dependencies beside each compiler so installed packages do not
@@ -121,7 +121,7 @@ build_native_pkg() {
     cat << 'EOF' > "$NATIVE_PKG_ROOT/usr/local/share/loom/toolchains/native/toolchain.toml"
 name = "native"
 kind = "native"
-version = "1.5.0"
+version = "1.7.0"
 description = "Loom Native Desktop Toolchain (macOS Apple Silicon arm64)"
 target = "arm64-apple-darwin"
 EOF
@@ -220,7 +220,7 @@ build_rp2040_pkg() {
     cat << 'EOF' > "$RP_PKG_ROOT/usr/local/share/loom/toolchains/rp2040/toolchain.toml"
 name = "rp2040"
 kind = "rp2040"
-version = "1.5.0"
+version = "1.7.0"
 description = "Loom RP2040 Embedded Bare-Metal Toolchain (ARM Cortex-M0+)"
 target = "thumbv6m-none-eabi"
 cpu = "cortex-m0plus"

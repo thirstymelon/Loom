@@ -1,7 +1,7 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Getting started · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html">Loom<span>v1.5.0</span></a><input id="q" placeholder="Filter pages…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html" class="on">Getting started</a><a class="sub" href="#install">Install</a><a class="sub" href="#first">First project</a><a class="sub" href="#rp2040-project">RP2040 hardware project</a><a class="sub" href="#cli">Commands</a><a class="sub" href="#editor">Editor</a><a href="learn.html">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Getting started</h1><p class="lead">From install to a running program in a few minutes.</p><h2 id="install">Install</h2><p>Loom ships with pre-built macOS Apple Silicon installer packages (<code>.pkg</code>):</p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Getting started · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter pages…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html" class="on">Getting started</a><a class="sub" href="#install">Install</a><a class="sub" href="#first">First project</a><a class="sub" href="#rp2040-project">RP2040 hardware project</a><a class="sub" href="#cli">Commands</a><a class="sub" href="#editor">Editor</a><a href="learn.html">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Getting started</h1><p class="lead">From install to a running program in a few minutes.</p><h2 id="install">Install</h2><p>Loom ships with pre-built macOS Apple Silicon installer packages (<code>.pkg</code>):</p>
 <ul>
-<li><code>Loom-1.5.0-macos-arm64-native.pkg</code>: Loom Native Desktop Toolchain (CLI, compiler, standard library, runtime).</li>
-<li><code>Loom-1.5.0-macos-arm64-rp2040.pkg</code>: Loom RP2040 Embedded Bare-Metal Toolchain (ARM Cortex-M0+ compiler, SDK, UF2 generator).</li>
+<li><code>Loom-1.7.0-macos-arm64-native.pkg</code>: Loom Native Desktop Toolchain (CLI, compiler, standard library, runtime).</li>
+<li><code>Loom-1.7.0-macos-arm64-rp2040.pkg</code>: Loom RP2040 Embedded Bare-Metal Toolchain (ARM Cortex-M0+ compiler, SDK, UF2 generator).</li>
 </ul>
 <p>You can also install toolchains on demand using the <code>loom</code> CLI:</p>
 <pre><code class="">loom get toolchain rp2040    # download and register RP2040 toolchain
@@ -28,17 +28,19 @@ loom flash --monitor         # boots into BOOTSEL, writes UF2, & connects serial
 
 Block Main
 Declares
-    LED_PIN : Constant Gpio.Pin = Gpio.PICO_LED_PIN
+    LED : Gpio.Pin = 25
+    Usb : Usb_Cdc.Serial
     Tick : Unsigned_32 = 0
 Implements
-    LED_PIN.Init_Output()
+    LED.Init_Output()
+    Usb.Init()
     Time.Sleep_MS(500)
     Print("Raspberry Pi Pico initialized!\n")
 
     Loop
-        LED_PIN.Toggle()
+        LED.Toggle()
         Tick = Tick + 1
-        If Usb_Cdc.Is_Configured()
+        If Usb.Is_Configured()
             Print("Blink tick=<Tick>\n")
         End If
         Time.Sleep_MS(500)

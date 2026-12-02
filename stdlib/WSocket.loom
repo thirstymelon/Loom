@@ -1,0 +1,660 @@
+Module WSocket
+Import Net
+Import Http
+
+Enum Kind : Unsigned_8
+    Continuation = 0
+    Text_Msg     = 1
+    Binary_Msg   = 2
+    Close        = 8
+    Ping         = 9
+    Pong         = 10
+End Kind
+
+Record Message
+    Kind       : Kind
+    Data       : Text
+    Bytes      : Unsigned_8 Vector
+    Fin        : Boolean
+    Close_Code : Unsigned_16
+End Message
+
+Tagged Record Socket
+    Fd        : Signed_32
+    Is_Open   : Boolean
+    Is_Client : Boolean
+Drop
+    If Is_Open And Fd >= 0
+        _ = Tcp_Close(Fd)
+        Is_Open = False
+        Fd = -1
+    End If
+End Socket
+
+Block Rol32 Takes
+    Val  : Unsigned_32
+    Bits : Unsigned_32
+Produces Unsigned_32
+Implements
+    Give Wrapping((Val LSL Bits) | (Val LSR (32 - Bits)))
+End Rol32
+
+Block Base64_Encode Takes
+    Data : Unsigned_8 Slice
+Produces Text
+Declares
+    B64    : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    Out    : Text
+    I      : Unsigned_64 = 1
+    Len    : Unsigned_64
+    B0     : Unsigned_32
+    B1     : Unsigned_32
+    B2     : Unsigned_32
+    Triple : Unsigned_32
+    Rem    : Unsigned_64
+Implements
+    Len = Data.Length
+    Loop while I + 2 <= Len
+        B0 = Data[I] as Unsigned_32
+        B1 = Data[I + 1] as Unsigned_32
+        B2 = Data[I + 2] as Unsigned_32
+        Triple = (B0 LSL 16) | (B1 LSL 8) | B2
+        Out += (B64[((Triple LSR 18) & 63) + 1] as Character)
+        Out += (B64[((Triple LSR 12) & 63) + 1] as Character)
+        Out += (B64[((Triple LSR 6) & 63) + 1] as Character)
+        Out += (B64[(Triple & 63) + 1] as Character)
+        I = I + 3
+    End Loop
+    Rem = Len - (I - 1)
+    If Rem == 1
+        Triple = (Data[I] as Unsigned_32) LSL 16
+        Out += (B64[((Triple LSR 18) & 63) + 1] as Character)
+        Out += (B64[((Triple LSR 12) & 63) + 1] as Character)
+        Out += (61 as Character)
+        Out += (61 as Character)
+    Else If Rem == 2
+        Triple = ((Data[I] as Unsigned_32) LSL 16) | ((Data[I + 1] as Unsigned_32) LSL 8)
+        Out += (B64[((Triple LSR 18) & 63) + 1] as Character)
+        Out += (B64[((Triple LSR 12) & 63) + 1] as Character)
+        Out += (B64[((Triple LSR 6) & 63) + 1] as Character)
+        Out += (61 as Character)
+    End If
+    Give Out
+End Base64_Encode
+
+Block Sha1_Accept_Key_Text Takes
+    Client_Key : Text
+Produces Text
+Declares
+    Magic         : String = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    Msg           : Unsigned_8 Vector = {}
+    Orig_Len_Bits : Unsigned_64
+    I             : Unsigned_64 = 1
+    H0            : Unsigned_32 = 0x67452301
+    H1            : Unsigned_32 = 0xEFCDAB89
+    H2            : Unsigned_32 = 0x98BADCFE
+    H3            : Unsigned_32 = 0x10325476
+    H4            : Unsigned_32 = 0xC3D2E1F0
+    W             : Unsigned_32 Array[80]
+    Chunk         : Unsigned_64 = 0
+    T             : Unsigned_64 = 0
+    A             : Unsigned_32 = 0
+    B             : Unsigned_32 = 0
+    C             : Unsigned_32 = 0
+    D             : Unsigned_32 = 0
+    E             : Unsigned_32 = 0
+    F             : Unsigned_32 = 0
+    K             : Unsigned_32 = 0
+    Temp          : Unsigned_32 = 0
+    Digest        : Unsigned_8 Array[20]
+Implements
+    Loop while I <= Client_Key.Length
+        Msg.Push(Client_Key[I])
+        I = I + 1
+    End Loop
+    I = 1
+    Loop while I <= Magic.Length
+        Msg.Push(Magic[I])
+        I = I + 1
+    End Loop
+    Orig_Len_Bits = (Msg.Length as Unsigned_64) * 8
+    Msg.Push(0x80)
+    Loop while (Msg.Length % 64) != 56
+        Msg.Push(0)
+    End Loop
+    I = 0
+    Loop while I < 8
+        Msg.Push(((Orig_Len_Bits LSR (56 - (I * 8))) & 0xFF) as Unsigned_8)
+        I = I + 1
+    End Loop
+
+    Loop while Chunk < Msg.Length
+        T = 0
+        Loop while T < 16
+            W[T + 1] = ((Msg[Chunk + (T * 4) + 1] as Unsigned_32) LSL 24) | ((Msg[Chunk + (T * 4) + 2] as Unsigned_32) LSL 16) | ((Msg[Chunk + (T * 4) + 3] as Unsigned_32) LSL 8) | (Msg[Chunk + (T * 4) + 4] as Unsigned_32)
+            T = T + 1
+        End Loop
+        T = 16
+        Loop while T < 80
+            W[T + 1] = Rol32(W[T - 2] ^ W[T - 7] ^ W[T - 13] ^ W[T - 15], 1)
+            T = T + 1
+        End Loop
+        A = H0
+        B = H1
+        C = H2
+        D = H3
+        E = H4
+        T = 0
+        Loop while T < 80
+            If T < 20
+                F = (B & C) | ((~B) & D)
+                K = 0x5A827999
+            Else If T < 40
+                F = B ^ C ^ D
+                K = 0x6ED9EBA1
+            Else If T < 60
+                F = (B & C) | (B & D) | (C & D)
+                K = 0x8F1BBCDC
+            Else
+                F = B ^ C ^ D
+                K = 0xCA62C1D6
+            End If
+            Temp = Wrapping(Rol32(A, 5) + F + E + K + W[T + 1])
+            E = D
+            D = C
+            C = Rol32(B, 30)
+            B = A
+            A = Temp
+            T = T + 1
+        End Loop
+        H0 = Wrapping(H0 + A)
+        H1 = Wrapping(H1 + B)
+        H2 = Wrapping(H2 + C)
+        H3 = Wrapping(H3 + D)
+        H4 = Wrapping(H4 + E)
+        Chunk = Chunk + 64
+    End Loop
+
+    I = 0
+    Loop while I < 4
+        Digest[I + 1]  = ((H0 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
+        Digest[I + 5]  = ((H1 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
+        Digest[I + 9]  = ((H2 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
+        Digest[I + 13] = ((H3 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
+        Digest[I + 17] = ((H4 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
+        I = I + 1
+    End Loop
+
+    Give Base64_Encode(Digest[1 .. 20])
+End Sha1_Accept_Key_Text
+
+Block Sha1_Accept_Key Takes
+    Client_Key : String
+Produces Text
+Declares
+    T_Key : Text
+Implements
+    T_Key += Client_Key
+    Give Sha1_Accept_Key_Text(T_Key)
+End Sha1_Accept_Key
+
+Block To_Lower_Ascii Takes
+    Ch : Unsigned_8
+Produces Unsigned_8
+Implements
+    If Ch >= 65 And Ch <= 90
+        Give Ch + 32
+    End If
+    Give Ch
+End To_Lower_Ascii
+
+Block Extract_Header Takes
+    Headers : Text
+    Name    : String
+Produces Text
+Declares
+    I         : Unsigned_64 = 1
+    Len       : Unsigned_64
+    Line_Start: Unsigned_64 = 1
+    Line_End  : Unsigned_64
+    Colon_Pos : Unsigned_64
+    K         : Unsigned_64
+    Match_Ok  : Boolean
+    Val_Start : Unsigned_64
+    Val_End   : Unsigned_64
+    Out       : Text
+Implements
+    Len = Headers.Length
+    Loop while I <= Len
+        Line_Start = I
+        Loop while I <= Len And Headers[I] != 10
+            I = I + 1
+        End Loop
+        Line_End = I - 1
+        If Line_End >= Line_Start And Headers[Line_End] == 13
+            Line_End = Line_End - 1
+        End If
+        Colon_Pos = Line_Start
+        Loop while Colon_Pos <= Line_End And Headers[Colon_Pos] != 58
+            Colon_Pos = Colon_Pos + 1
+        End Loop
+        If Colon_Pos <= Line_End And (Colon_Pos - Line_Start) == Name.Length
+            Match_Ok = True
+            K = 1
+            Loop while K <= Name.Length
+                If To_Lower_Ascii(Headers[Line_Start + K - 1]) != To_Lower_Ascii(Name[K])
+                    Match_Ok = False
+                    Exit
+                End If
+                K = K + 1
+            End Loop
+            If Match_Ok
+                Val_Start = Colon_Pos + 1
+                Loop while Val_Start <= Line_End And (Headers[Val_Start] == 32 Or Headers[Val_Start] == 9)
+                    Val_Start = Val_Start + 1
+                End Loop
+                Val_End = Line_End
+                Loop while Val_End >= Val_Start And (Headers[Val_End] == 32 Or Headers[Val_End] == 9)
+                    Val_End = Val_End - 1
+                End Loop
+                K = Val_Start
+                Loop while K <= Val_End
+                    Out += (Headers[K] as Character)
+                    K = K + 1
+                End Loop
+                Give Out
+            End If
+        End If
+        I = I + 1
+    End Loop
+    Give Out
+End Extract_Header
+
+Block Send_Empty_Frame Takes
+    Fd         : Signed_32
+    Opcode_Val : Unsigned_8
+    Masked     : Boolean
+Produces Signed_64 or Net.Net_Error
+Declares
+    Frame    : Unsigned_8 Vector = {}
+    Mask_Key : Unsigned_8 Array[4]
+    Sent     : Signed_64
+Implements
+    Frame.Push(0x80 | Opcode_Val)
+    If Masked
+        Frame.Push(0x80)
+        _ = System_Random(Address(Mask_Key[1]), 4)
+        Frame.Push(Mask_Key[1])
+        Frame.Push(Mask_Key[2])
+        Frame.Push(Mask_Key[3])
+        Frame.Push(Mask_Key[4])
+    Else
+        Frame.Push(0)
+    End If
+    Sent = Tcp_Send_Slice(Fd, Frame[1 .. Frame.Length])
+    If Sent < 0
+        Give Net_Error.Err_Io
+    End If
+    Give 0
+End Send_Empty_Frame
+
+Block Send_Frame_Bytes Takes
+    Fd         : Signed_32
+    Opcode_Val : Unsigned_8
+    Payload    : Unsigned_8 Slice
+    Masked     : Boolean
+Produces Signed_64 or Net.Net_Error
+Declares
+    Frame    : Unsigned_8 Vector = {}
+    Len      : Unsigned_64
+    Mask_Bit : Unsigned_8 = 0
+    Mask_Key : Unsigned_8 Array[4]
+    I        : Unsigned_64 = 1
+    Sent     : Signed_64
+Implements
+    Len = Payload.Length
+    If Masked
+        Mask_Bit = 0x80
+    End If
+    Frame.Push(0x80 | Opcode_Val)
+    If Len < 126
+        Frame.Push(Mask_Bit | (Len as Unsigned_8))
+    Else If Len <= 65535
+        Frame.Push(Mask_Bit | 126)
+        Frame.Push(((Len LSR 8) & 0xFF) as Unsigned_8)
+        Frame.Push((Len & 0xFF) as Unsigned_8)
+    Else
+        Frame.Push(Mask_Bit | 127)
+        Frame.Push(((Len LSR 56) & 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 48) & 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 40) & 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 32) & 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 24) & 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 16) & 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 8) & 0xFF) as Unsigned_8)
+        Frame.Push((Len & 0xFF) as Unsigned_8)
+    End If
+
+    If Masked
+        _ = System_Random(Address(Mask_Key[1]), 4)
+        Frame.Push(Mask_Key[1])
+        Frame.Push(Mask_Key[2])
+        Frame.Push(Mask_Key[3])
+        Frame.Push(Mask_Key[4])
+        Loop while I <= Len
+            Frame.Push(Payload[I] ^ Mask_Key[((I - 1) % 4) + 1])
+            I = I + 1
+        End Loop
+    Else
+        Loop while I <= Len
+            Frame.Push(Payload[I])
+            I = I + 1
+        End Loop
+    End If
+
+    Sent = Tcp_Send_Slice(Fd, Frame[1 .. Frame.Length])
+    If Sent < 0
+        Give Net_Error.Err_Io
+    End If
+    Give Len as Signed_64
+End Send_Frame_Bytes
+
+Block Upgrade Takes
+    Mut This   : Socket
+    Mut Stream : Net.Tcp_Stream
+    Req        : Http.Server_Request
+Produces Signed_32 or Net.Net_Error
+Declares
+    Ws_Key   : Text
+    Accept_K : Text
+    Resp     : Text
+    Sent     : Signed_64
+Implements
+    If Not Stream.Is_Open Or Stream.Fd < 0
+        Give Net_Error.Err_Invalid_Fd
+    End If
+    Ws_Key = Extract_Header(Req.Headers, "sec-websocket-key")
+    If Ws_Key.Length == 0
+        Give Net_Error.Err_Io
+    End If
+    Accept_K = Sha1_Accept_Key_Text(Ws_Key)
+    Resp += "HTTP/1.1 101 Switching Protocols\r\n"
+    Resp += "Upgrade: websocket\r\n"
+    Resp += "Connection: Upgrade\r\n"
+    Resp += "Sec-WebSocket-Accept: "
+    Resp += Accept_K
+    Resp += "\r\n\r\n"
+    Sent = Net.Tcp_Send_All(Stream.Fd, Resp)
+    If Sent < 0
+        Give Net_Error.Err_Io
+    End If
+    This.Fd = Stream.Fd
+    This.Is_Open = True
+    This.Is_Client = False
+    Stream.Fd = -1
+    Stream.Is_Open = False
+    Give 0
+End Upgrade
+
+Block Connect Takes
+    Mut This : Socket
+    Host     : String
+    Port     : Unsigned_16
+    Path     : String
+Produces Signed_32 or Net.Net_Error
+Declares
+    New_Fd   : Signed_32
+    Rand_B   : Unsigned_8 Array[16]
+    Key_B64  : Text
+    Req      : Text
+    Sent     : Signed_64
+    Resp     : Text
+Implements
+    New_Fd = Tcp_Connect(Host, Port)
+    If New_Fd < 0
+        Give Net_Error.Err_Connection_Refused
+    End If
+    _ = System_Random(Address(Rand_B[1]), 16)
+    Key_B64 = Base64_Encode(Rand_B[1 .. 16])
+    Req += "GET "
+    Req += Path
+    Req += " HTTP/1.1\r\nHost: "
+    Req += Host
+    Req += "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
+    Req += Key_B64
+    Req += "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    Sent = Net.Tcp_Send_All(New_Fd, Req)
+    If Sent < 0
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Io
+    End If
+    Resp = Tcp_Receive(New_Fd, 2048)
+    If Resp.Length < 12
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Io
+    End If
+    # Expect "HTTP/1.1 101" -> indices 10, 11, 12 == '1', '0', '1'
+    If Resp[10] != 49 Or Resp[11] != 48 Or Resp[12] != 49
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Io
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    This.Is_Client = True
+    Give 0
+End Connect
+
+Block Send Takes
+    This : Socket
+    Msg  : Text
+Produces Signed_64 or Net.Net_Error
+Declares
+    Raw   : Unsigned_8 Vector = {}
+    Empty : Unsigned_8 Array[1]
+    I     : Unsigned_64 = 1
+Implements
+    If Not This.Is_Open Or This.Fd < 0
+        Give Net_Error.Err_Invalid_Fd
+    End If
+    Loop while I <= Msg.Length
+        Raw.Push(Msg[I])
+        I = I + 1
+    End Loop
+    If Raw.Length == 0
+        Give Send_Empty_Frame(This.Fd, 1, This.Is_Client)
+    End If
+    Give Send_Frame_Bytes(This.Fd, 1, Raw[1 .. Raw.Length], This.Is_Client)
+End Send
+
+Block Send_Binary Takes
+    This : Socket
+    Data : Unsigned_8 Slice
+Produces Signed_64 or Net.Net_Error
+Implements
+    If Not This.Is_Open Or This.Fd < 0
+        Give Net_Error.Err_Invalid_Fd
+    End If
+    Give Send_Frame_Bytes(This.Fd, 2, Data, This.Is_Client)
+End Send_Binary
+
+Block Send_Ping Takes
+    This    : Socket
+    Payload : Text
+Produces Signed_64 or Net.Net_Error
+Declares
+    Raw   : Unsigned_8 Vector = {}
+    Empty : Unsigned_8 Array[1]
+    I     : Unsigned_64 = 1
+Implements
+    If Not This.Is_Open Or This.Fd < 0
+        Give Net_Error.Err_Invalid_Fd
+    End If
+    Loop while I <= Payload.Length
+        Raw.Push(Payload[I])
+        I = I + 1
+    End Loop
+    If Raw.Length == 0
+        Give Send_Empty_Frame(This.Fd, 9, This.Is_Client)
+    End If
+    Give Send_Frame_Bytes(This.Fd, 9, Raw[1 .. Raw.Length], This.Is_Client)
+End Send_Ping
+
+Block Send_Pong Takes
+    This    : Socket
+    Payload : Text
+Produces Signed_64 or Net.Net_Error
+Declares
+    Raw   : Unsigned_8 Vector = {}
+    Empty : Unsigned_8 Array[1]
+    I     : Unsigned_64 = 1
+Implements
+    If Not This.Is_Open Or This.Fd < 0
+        Give Net_Error.Err_Invalid_Fd
+    End If
+    Loop while I <= Payload.Length
+        Raw.Push(Payload[I])
+        I = I + 1
+    End Loop
+    If Raw.Length == 0
+        Give Send_Empty_Frame(This.Fd, 10, This.Is_Client)
+    End If
+    Give Send_Frame_Bytes(This.Fd, 10, Raw[1 .. Raw.Length], This.Is_Client)
+End Send_Pong
+
+Block Receive Takes
+    This : Socket
+Produces Message or Net.Net_Error
+Declares
+    Hdr         : Text
+    B0          : Unsigned_8
+    B1          : Unsigned_8
+    Op          : Unsigned_8
+    Masked      : Boolean
+    Payload_Len : Unsigned_64
+    Ext         : Text
+    Mask_Txt    : Text
+    Mask_Key    : Unsigned_8 Array[4]
+    Payload_Txt : Text
+    Bytes_Vec   : Unsigned_8 Vector = {}
+    Data_Txt    : Text
+    Empty_Txt   : Text
+    I           : Unsigned_64
+    Byte_Val    : Unsigned_8
+    Out_Msg     : Message
+Implements
+    If Not This.Is_Open Or This.Fd < 0
+        Give Net_Error.Err_Invalid_Fd
+    End If
+
+    Loop
+        Hdr = Net.Tcp_Receive_Exactly(This.Fd, 2)
+        If Hdr.Length < 2
+            Give Net_Error.Err_Io
+        End If
+        B0 = Hdr[1]
+        B1 = Hdr[2]
+        Op = B0 & 0x0F
+        Masked = (B1 & 0x80) != 0
+        Payload_Len = (B1 & 0x7F) as Unsigned_64
+
+        If Payload_Len == 126
+            Ext = Net.Tcp_Receive_Exactly(This.Fd, 2)
+            If Ext.Length < 2
+                Give Net_Error.Err_Io
+            End If
+            Payload_Len = ((Ext[1] as Unsigned_64) LSL 8) | (Ext[2] as Unsigned_64)
+        Else If Payload_Len == 127
+            Ext = Net.Tcp_Receive_Exactly(This.Fd, 8)
+            If Ext.Length < 8
+                Give Net_Error.Err_Io
+            End If
+            Payload_Len = ((Ext[1] as Unsigned_64) LSL 56) | ((Ext[2] as Unsigned_64) LSL 48) | ((Ext[3] as Unsigned_64) LSL 40) | ((Ext[4] as Unsigned_64) LSL 32) | ((Ext[5] as Unsigned_64) LSL 24) | ((Ext[6] as Unsigned_64) LSL 16) | ((Ext[7] as Unsigned_64) LSL 8) | (Ext[8] as Unsigned_64)
+        End If
+
+        If Masked
+            Mask_Txt = Net.Tcp_Receive_Exactly(This.Fd, 4)
+            If Mask_Txt.Length < 4
+                Give Net_Error.Err_Io
+            End If
+            Mask_Key[1] = Mask_Txt[1]
+            Mask_Key[2] = Mask_Txt[2]
+            Mask_Key[3] = Mask_Txt[3]
+            Mask_Key[4] = Mask_Txt[4]
+        End If
+
+        Bytes_Vec = {}
+        Data_Txt = Copy Empty_Txt
+        If Payload_Len > 0
+            Payload_Txt = Net.Tcp_Receive_Exactly(This.Fd, Payload_Len)
+            If Payload_Txt.Length < Payload_Len
+                Give Net_Error.Err_Io
+            End If
+            I = 1
+            Loop while I <= Payload_Len
+                Byte_Val = Payload_Txt[I]
+                If Masked
+                    Byte_Val = Byte_Val ^ Mask_Key[((I - 1) % 4) + 1]
+                End If
+                Bytes_Vec.Push(Byte_Val)
+                If Op != 2
+                    Data_Txt += (Byte_Val as Character)
+                End If
+                I = I + 1
+            End Loop
+        End If
+
+        If Op == 9
+            # Auto-reply Pong to Ping and keep waiting for next message
+            If Bytes_Vec.Length == 0
+                _ = Send_Empty_Frame(This.Fd, 10, This.Is_Client)
+            Else
+                _ = Send_Frame_Bytes(This.Fd, 10, Bytes_Vec[1 .. Bytes_Vec.Length], This.Is_Client)
+            End If
+            Skip
+        End If
+
+        Out_Msg.Fin = (B0 & 0x80) != 0
+        Out_Msg.Close_Code = 0
+        If Op == 1
+            Out_Msg.Kind = Kind.Text_Msg
+        Else If Op == 2
+            Out_Msg.Kind = Kind.Binary_Msg
+        Else If Op == 8
+            Out_Msg.Kind = Kind.Close
+            If Bytes_Vec.Length >= 2
+                Out_Msg.Close_Code = ((Bytes_Vec[1] as Unsigned_16) LSL 8) | (Bytes_Vec[2] as Unsigned_16)
+            End If
+        Else If Op == 10
+            Out_Msg.Kind = Kind.Pong
+        Else
+            Out_Msg.Kind = Kind.Continuation
+        End If
+        Out_Msg.Bytes = Move Bytes_Vec
+        Out_Msg.Data = Move Data_Txt
+        Give Out_Msg
+    End Loop
+
+    Give Out_Msg
+End Receive
+
+Block Close Takes
+    Mut This : Socket
+    Code     : Unsigned_16
+    Reason   : String
+Declares
+    Frame : Unsigned_8 Vector = {}
+    I     : Unsigned_64 = 1
+Implements
+    If This.Is_Open And This.Fd >= 0
+        Frame.Push(((Code LSR 8) & 0xFF) as Unsigned_8)
+        Frame.Push((Code & 0xFF) as Unsigned_8)
+        Loop while I <= Reason.Length
+            Frame.Push(Reason[I])
+            I = I + 1
+        End Loop
+        _ = Send_Frame_Bytes(This.Fd, 8, Frame[1 .. Frame.Length], This.Is_Client)
+        _ = Tcp_Close(This.Fd)
+        This.Is_Open = False
+        This.Fd = -1
+    End If
+End Close

@@ -37,7 +37,7 @@
 
 namespace loom {
 struct Expr {
-    enum class Kind { Integer, Floating, Boolean, String, Character, EnumVariant, Member, Variable, Call, Unary, Binary, Address, Deref, NullLiteral, Cast, Index, SliceConstructor, ArrayLiteral, RecordLiteral, SubSlice, Try, Allocate, Resize, Release, Spawn, Join, TupleLiteral, HMapLiteral, Closure, Await, Move, Copy, Borrow, OnError } kind;
+    enum class Kind { Integer, Floating, Boolean, String, Character, EnumVariant, Member, Variable, Call, Unary, Binary, Address, Deref, NullLiteral, Cast, Index, SliceConstructor, ArrayLiteral, RecordLiteral, SubSlice, Try, Allocate, Resize, Release, Spawn, Join, TupleLiteral, HMapLiteral, Closure, Move, Copy, Borrow, OnError } kind;
     std::string text;
     std::string qualifier;
     std::string formatSpec;
@@ -55,6 +55,13 @@ struct Expr {
     std::vector<std::pair<std::string, Type>> closureParams;
     std::unique_ptr<Expr> closureBodyExpr;
     Type closureReturnType;
+    bool isWrapping = false;
+    bool needsRuntimeRangeCheck = false;
+    Type rangeCheckTargetType;
+    std::optional<std::uint32_t> spawnPriority;
+    std::optional<std::uint64_t> spawnPeriodUs;
+    std::optional<std::uint64_t> spawnDeadlineUs;
+    std::optional<std::uint32_t> spawnStackBytes;
 };
 
 struct Stmt;
@@ -100,6 +107,10 @@ struct Stmt {
     std::string loopIndexVar;
     bool isRange = false;
     std::unique_ptr<Expr> rangeEnd;
+    bool needsRuntimeRangeCheck = false;
+    Type rangeCheckTargetType;
+    std::optional<std::uint64_t> loopMinIterations;
+    std::optional<std::uint64_t> loopMaxIterations;
 
     Stmt() = default;
     Stmt(const Stmt&) = delete;
@@ -131,6 +142,13 @@ inline std::unique_ptr<Expr> cloneExpr(const Expr& e) {
     c->closureParams = e.closureParams;
     if (e.closureBodyExpr) c->closureBodyExpr = cloneExpr(*e.closureBodyExpr);
     c->closureReturnType = e.closureReturnType;
+    c->isWrapping = e.isWrapping;
+    c->needsRuntimeRangeCheck = e.needsRuntimeRangeCheck;
+    c->rangeCheckTargetType = e.rangeCheckTargetType;
+    c->spawnPriority = e.spawnPriority;
+    c->spawnPeriodUs = e.spawnPeriodUs;
+    c->spawnDeadlineUs = e.spawnDeadlineUs;
+    c->spawnStackBytes = e.spawnStackBytes;
     return c;
 }
 
@@ -173,6 +191,10 @@ inline Stmt cloneStmt(const Stmt& s) {
     res.loopIndexVar = s.loopIndexVar;
     res.isRange = s.isRange;
     if (s.rangeEnd) res.rangeEnd = cloneExpr(*s.rangeEnd);
+    res.needsRuntimeRangeCheck = s.needsRuntimeRangeCheck;
+    res.rangeCheckTargetType = s.rangeCheckTargetType;
+    res.loopMinIterations = s.loopMinIterations;
+    res.loopMaxIterations = s.loopMaxIterations;
     return res;
 }
 
@@ -192,14 +214,17 @@ struct RecordDecl {
     bool hasDrop = false;
     bool isTagged = false;
     std::string parentName;
+    enum class Endianness { Native, Big, Little };
+    Endianness endianness = Endianness::Native;
 
     RecordDecl() = default;
     RecordDecl(std::string n, std::vector<RecordField> f = {}, int l = 1, std::size_t src = 0,
                bool packed = false, unsigned align = 0, std::vector<std::string> tp = {},
-               std::vector<Stmt> drop = {}, bool hasD = false, bool tagged = false, std::string parent = "")
+               std::vector<Stmt> drop = {}, bool hasD = false, bool tagged = false, std::string parent = "",
+               Endianness end = Endianness::Native)
         : name(std::move(n)), fields(std::move(f)), line(l), sourceIndex(src),
           isPacked(packed), alignment(align), typeParams(std::move(tp)),
-          dropBody(std::move(drop)), hasDrop(hasD), isTagged(tagged), parentName(std::move(parent)) {}
+          dropBody(std::move(drop)), hasDrop(hasD), isTagged(tagged), parentName(std::move(parent)), endianness(end) {}
     RecordDecl(const RecordDecl& o) {
         name = o.name;
         fields = o.fields;
@@ -211,6 +236,7 @@ struct RecordDecl {
         hasDrop = o.hasDrop;
         isTagged = o.isTagged;
         parentName = o.parentName;
+        endianness = o.endianness;
         for (const auto& s : o.dropBody) dropBody.push_back(cloneStmt(s));
     }
     RecordDecl& operator=(const RecordDecl& o) {

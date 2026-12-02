@@ -274,6 +274,10 @@ struct TargetConfig {
         options.FunctionSections = true;
         options.DataSections = true;
         options.UniqueSectionNames = true;
+        if (targetTriple.isThumb() || targetTriple.isARM()) {
+            options.EABIVersion = llvm::EABI::EABI5;
+            options.FloatABIType = llvm::FloatABI::Soft;
+        }
         if (isAggressive) {
             options.AllowFPOpFusion = llvm::FPOpFusion::Fast;
             options.GuaranteedTailCallOpt = true;

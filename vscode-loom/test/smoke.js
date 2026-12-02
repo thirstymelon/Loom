@@ -136,7 +136,7 @@ for (const command of ['loom.checkFile', 'loom.build', 'loom.clean', 'loom.run',
 for (const provider of ['completion','documentSymbols','hover','definition','references','rename','workspaceSymbols','signature','codeActions','semanticTokens','highlights']) assert.ok(providers.has(provider), `missing provider: ${provider}`);
 
 const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-assert.equal(packageJson.version, '1.5.0');
+assert.equal(packageJson.version, '1.7.0');
 assert.equal(packageJson.contributes.configurationDefaults['[loom]']['editor.semanticHighlighting.enabled'], true);
 assert.ok(packageJson.contributes.semanticTokenScopes.some(entry => entry.language === 'loom' && entry.scopes.keyword[0] === 'keyword.control.loom'));
 assert.ok(packageJson.contributes.languages[0].extensions.includes('.loom'));
@@ -198,6 +198,23 @@ const matchEdits = await providers.get('format').provideDocumentFormattingEdits(
 const formattedMatch = matchEdits.map(edit => edit.args[1]);
 assert.ok(formattedMatch.includes('            When 1'), 'When must be indented inside Match');
 assert.ok(formattedMatch.includes('            Default:'), 'Default: must align with When in Match statement');
+
+// The built-in fallback formatter must indent Tagged Record fields
+const recordText = 'Tagged Record File_Metadata\nPath : String\nHash_Hex : String\nByte_Size : Unsigned_64\nEnd File_Metadata\n';
+const recordDoc = {
+  uri: { scheme: 'untitled', fsPath: '/tmp/rec.loom', toString: () => 'untitled:rec.loom' },
+  fileName: '/tmp/rec.loom', languageId: 'loom', version: 1, isUntitled: true,
+  lineCount: recordText.split('\n').length,
+  getText: () => recordText,
+  lineAt(line) { const value = recordText.split('\n')[line] || ''; return { text: value, isEmpty: !value, range: { start: { line, character: 0 }, end: { line, character: value.length } } }; }
+};
+const recordEdits = await providers.get('format').provideDocumentFormattingEdits(recordDoc, { insertSpaces: true });
+const formattedRecord = recordEdits.map(edit => edit.args[1]);
+assert.ok(formattedRecord.includes('    Path : String'), 'Tagged Record field Path must be indented 4 spaces');
+assert.ok(formattedRecord.includes('    Hash_Hex : String'), 'Tagged Record field Hash_Hex must be indented 4 spaces');
+assert.ok(formattedRecord.includes('    Byte_Size : Unsigned_64'), 'Tagged Record field Byte_Size must be indented 4 spaces');
+assert.ok(!formattedRecord.some(t => t.includes('End File_Metadata')), 'End File_Metadata was already at column 0 and should not be indented');
+
 console.log('VS Code extension smoke tests passed');
 }
 testProvidersAndAuditLifecycle().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Learn Loom · Complete Tutorials</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html">Loom<span>v1.5.0</span></a><input id="q" placeholder="Filter lessons…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html">Getting started</a><a href="learn.html" class="on">Learn Loom</a><a class="sub" href="#l1">1 · Program structure</a><a class="sub" href="#l2">2 · Primitive data types</a><a class="sub" href="#l3">3 · Operators</a><a class="sub" href="#l4">4 · Conditionals & match</a><a class="sub" href="#l5">5 · Loops (all 4 forms)</a><a class="sub" href="#l6">6 · Procedures (blocks)</a><a class="sub" href="#l7">7 · Giving blocks & tuples</a><a class="sub" href="#l7-concise">7.1 · Omitting sections & concise syntax</a><a class="sub" href="#l8">8 · Records</a><a class="sub" href="#l9">9 · Records with Drop</a><a class="sub" href="#l10">10 · Collections</a><a class="sub" href="#l11">11 · Pointers</a><a class="sub" href="#l12">12 · Dynamic allocation</a><a class="sub" href="#l13">13 · Tasks & multithreading</a><a class="sub" href="#l14">14 · Async & await</a><a class="sub" href="#l15">15 · Error handling</a><a class="sub" href="#l16">16 · Embedded RP2040 & Bare-Metal</a><a href="rp2040.html">RP2040 Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Learn Loom</h1><p class="lead">A complete, beginner-friendly tour of the Loom systems programming language. Every lesson is an executable, standalone program.</p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Learn Loom · Complete Tutorials</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter lessons…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html">Getting started</a><a href="learn.html" class="on">Learn Loom</a><a class="sub" href="#l1">1 · Program structure</a><a class="sub" href="#l2">2 · Primitive data types</a><a class="sub" href="#l3">3 · Operators</a><a class="sub" href="#l4">4 · Conditionals & match</a><a class="sub" href="#l5">5 · Loops (all 4 forms)</a><a class="sub" href="#l6">6 · Procedures (blocks)</a><a class="sub" href="#l7">7 · Giving blocks & tuples</a><a class="sub" href="#l7-concise">7.1 · Omitting sections & concise syntax</a><a class="sub" href="#l8">8 · Records</a><a class="sub" href="#l9">9 · Records with Drop</a><a class="sub" href="#l10">10 · Collections</a><a class="sub" href="#l11">11 · Pointers</a><a class="sub" href="#l12">12 · Dynamic allocation</a><a class="sub" href="#l13">13 · Tasks & multithreading</a><a class="sub" href="#l14">14 · High-concurrency Spawn / Join</a><a class="sub" href="#l15">15 · Error handling</a><a class="sub" href="#l16">16 · Embedded RP2040 & Bare-Metal</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Learn Loom</h1><p class="lead">A complete, beginner-friendly tour of the Loom systems programming language. Every lesson is an executable, standalone program.</p>
 
 <h2 id="l1">1 · Program Structure & Hello, World</h2>
 <p>Every Loom source file begins with a <code>Module</code> declaration naming the module. Program execution begins at <code>Block Main</code>. Statements are written inside an <code>Implements</code> block, and every block closes with <code>End Name</code>. The <code>Print</code> built-in writes text followed by a newline to standard output. Characters following <code>#</code> are comments.</p>
@@ -431,11 +431,11 @@ Implements
     Print(Answer)       # 42
 End Main</code></pre>
 
-<h2 id="l14">14 · Asynchronous Programming (Async / Await)</h2>
-<p>Loom provides first-class asynchronous routines declared with <code>Async Block</code>. Calling an async block yields a <code>Future[T]</code>. Use <code>Await</code> to suspend and retrieve the completed value.</p>
+<h2 id="l14">14 · High-Concurrency Tasks (Spawn / Join)</h2>
+<p>Loom unifies asynchronous and parallel execution on a single high-throughput <code>Spawn</code> / <code>Join</code> worker pool with deadlock-free work-helping. Spawned tasks return a <code>T Task_Handle</code> and are awaited with <code>Join</code>.</p>
 <pre><code class="l">Module Main
 
-Async Block AsyncFetch
+Block FetchWorker
 Takes
     Value : Signed_32
 Produces Signed_32
@@ -444,15 +444,15 @@ Declares
 Implements
     Result = Value * 10
     Give Result
-End AsyncFetch
+End FetchWorker
 
 Block Main
 Declares
-    Fut : Future[Signed_32]
+    Handle : Signed_32 Task_Handle
     Result : Signed_32
 Implements
-    Fut = AsyncFetch(5)
-    Result = Await Fut
+    Handle = Spawn FetchWorker(5)
+    Result = Join Handle
     Print(Result)       # 50
 End Main</code></pre>
 
@@ -502,17 +502,19 @@ End Main</code></pre>
 
 Block Main
 Declares
-    LED_PIN : Constant Gpio.Pin = Gpio.PICO_LED_PIN
+    LED : Gpio.Pin = 25
+    Usb : Usb_Cdc.Serial
     Tick : Unsigned_32 = 0
 Implements
-    LED_PIN.Init_Output()
+    LED.Init_Output()
+    Usb.Init()
     Time.Sleep_MS(500)
     Print("Raspberry Pi Pico initialized!\n")
 
     Loop
-        LED_PIN.Toggle()
+        LED.Toggle()
         Tick = Tick + 1
-        If Usb_Cdc.Is_Configured()
+        If Usb.Is_Configured()
             Print("Blink tick=<Tick>\n")
         End If
         Time.Sleep_MS(500)
@@ -522,36 +524,44 @@ End Main</code></pre>
 <h3>16.2 Programmable I/O (PIO) DSL</h3>
 <p>The RP2040 includes two PIO blocks with four independent state machines each. Loom includes a dedicated DSL for PIO assembly that lowers directly into 16-bit state-machine instructions:</p>
 <pre><code class="l">Pio_Program SquareWave
-    Wrap_Target
-        Set(Pins, 1) [1]
-        Set(Pins, 0) [1]
-    Wrap
+    Implements
+        .Wrap_Target
+        Set Pins, 1 [1]
+        Set Pins, 0 [1]
+        .Wrap
 End Pio_Program
 
-Block RunPio Takes Sm : Pio_State_Machine Implements
-    Pio.Sm_Init(Sm, SquareWave)
-    Pio.Sm_Set_Enabled(Sm, True)
+Block RunPio
+Declares
+    Sm : Pio.State_Machine
+Implements
+    try Sm.Init(SquareWave_Program(), Gpio.Pin_16, 1, 1000000)
+    Sm.Enable()
 End RunPio</code></pre>
 
 <h3>16.3 Dual-Core Multicore Execution</h3>
-<p>RP2040 features two ARM Cortex-M0+ cores. Core 1 can be launched with a single block reference, exchanging data via hardware FIFOs:</p>
+<p>RP2040 features two ARM Cortex-M0+ cores. Spawn tasks onto an available core with <code>Spawn</code>, or pin them explicitly with <code>on Core_0</code> / <code>on Core_1</code>:</p>
 <pre><code class="l">Module Main
 
-Block Core1_Worker Implements
-    Loop
-        Val = Multicore.Fifo_Pop()
-        Print("Core 1 received: &lt;Val&gt;\n")
-    End Loop
-End Core1_Worker
+Block Compute Takes
+    X : Unsigned_32
+Produces Unsigned_32
+Implements
+    Give X * 2
+End Compute
 
-Block Main Implements
-    Multicore.Launch_Core1(Core1_Worker)
-    Multicore.Fifo_Push(42)
-    Multicore.Fifo_Push(100)
+Block Main
+Declares
+    T   : Task_Handle[Unsigned_32]
+    Res : Unsigned_32
+Implements
+    T = Spawn Compute(21) on Core_1
+    Res = Join T
+    Print("Core 1 result: &lt;Res&gt;\n")
 End Main</code></pre>
 
 <div class="pn"><a href="start.html"><small>Previous</small>Getting started</a><a href="reference.html" style="text-align:right"><small>Next</small>Language reference</a></div></article></main><script>
-const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow|Async|Await|Future|Drop)\b/g;
+const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Big_Endian|Little_Endian|Align|Volatile|Wrapping|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow|Drop)\b/g;
 const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type)\b/g;
 document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
 const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');

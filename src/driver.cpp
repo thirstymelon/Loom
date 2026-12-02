@@ -18,6 +18,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include "lasm_inline.hpp"
 #include <unordered_map>
 #include <vector>
 #ifndef _WIN32
@@ -74,11 +75,83 @@ struct Colors {
     }
 };
 
-struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Error : std::runtime_error {
+    std::string code;
+    std::string help;
+    std::string note;
+    explicit Error(const std::string& msg, std::string c = "", std::string h = "", std::string n = "")
+        : std::runtime_error(msg), code(std::move(c)), help(std::move(h)), note(std::move(n)) {}
+};
 struct ChildFailure : std::runtime_error {
     int status;
-    explicit ChildFailure(int value) : std::runtime_error("child process failed"), status(value ? value : 1) {}
+    std::string context;
+    bool showVerboseHint;
+    explicit ChildFailure(int value, std::string ctx = "command", bool verboseHint = true)
+        : std::runtime_error("child process failed"), status(value ? value : 1), context(std::move(ctx)), showVerboseHint(verboseHint) {}
 };
+struct ProgramExit : std::runtime_error {
+    int status;
+    explicit ProgramExit(int value) : std::runtime_error("program exited"), status(value ? value : 1) {}
+};
+
+inline void printWarning(const std::string& code, const std::string& msg, const std::string& help = "", const std::string& note = "") {
+    const Colors warnCol = Colors::detect(true);
+    if (!code.empty()) {
+        std::cerr << warnCol.bold << warnCol.yellow << "loom: warning[" << code << "]" << warnCol.reset
+                  << warnCol.bold << ": " << msg << warnCol.reset << "\n";
+    } else {
+        std::cerr << warnCol.bold << warnCol.yellow << "loom: warning: " << warnCol.reset
+                  << warnCol.bold << msg << warnCol.reset << "\n";
+    }
+    if (!help.empty()) {
+        std::cerr << warnCol.cyan << "   = help" << warnCol.reset << ": " << help << "\n";
+    }
+    if (!note.empty()) {
+        std::cerr << warnCol.dim << "   = note" << warnCol.reset << ": " << note << "\n";
+    }
+}
+
+inline std::string decodePosixSignal(int status) {
+    if (status <= 128) return "";
+    switch (status - 128) {
+        case 4:  return "SIGILL (Illegal instruction)";
+        case 6:  return "SIGABRT (Aborted)";
+        case 8:  return "SIGFPE (Floating-point exception)";
+        case 9:  return "SIGKILL (Killed)";
+        case 10: return "SIGBUS (Bus error)";
+        case 11: return "SIGSEGV (Segmentation fault)";
+        case 13: return "SIGPIPE (Broken pipe)";
+        case 15: return "SIGTERM (Terminated)";
+        default: return "signal " + std::to_string(status - 128);
+    }
+}
+
+std::size_t cliEditDistance(std::string_view a, std::string_view b) {
+    std::vector<std::size_t> dp(b.size() + 1);
+    for (std::size_t j = 0; j <= b.size(); ++j) dp[j] = j;
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        std::size_t prev = dp[0];
+        dp[0] = i;
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            std::size_t cur = dp[j];
+            if (a[i - 1] == b[j - 1]) dp[j] = prev;
+            else dp[j] = 1 + std::min({prev, dp[j], dp[j - 1]});
+            prev = cur;
+        }
+    }
+    return dp[b.size()];
+}
+
+std::string suggestClosest(std::string_view input, std::initializer_list<const char*> candidates) {
+    std::string best;
+    std::size_t bestDist = 4;
+    for (const char* c : candidates) {
+        std::string_view cv(c);
+        std::size_t d = cliEditDistance(input, cv);
+        if (d < bestDist) { bestDist = d; best = std::string(cv); }
+    }
+    return best;
+}
 
 std::string trim(std::string s) {
     const auto first = s.find_first_not_of(" \t\r\n");
@@ -375,7 +448,7 @@ struct LockedPackage {
 
 struct Config {
     std::string name;
-    std::string version = "1.5.0";
+    std::string version = "1.7.0";
     std::string main = "src/main.loom";
     std::vector<std::string> sources;
     std::string targetDir = "target";
@@ -677,23 +750,55 @@ std::vector<fs::path> sourceFiles(const fs::path& root, const Config& c, const s
     };
     auto add = [&](const fs::path& f) {
         if (!fs::is_regular_file(f)) throw Error("source file not found: " + f.string());
-        if (f.extension() != ".loom") throw Error("source file must have the .loom extension: " + f.string());
+        if (f.extension() != ".loom" && f.extension() != ".lasm") throw Error("source file must have the .loom or .lasm extension: " + f.string());
         const auto resolved = weakCanonical(f);
         if (!isWithin(resolved, root)) throw Error("source file resolves outside the workspace: " + f.string());
-        files.push_back(resolved);
-        recordModule(resolved);
+        if (std::find(files.begin(), files.end(), resolved) == files.end()) {
+            files.push_back(resolved);
+            recordModule(resolved);
+        }
     };
     auto addResolved = [&](const fs::path& f) {
         if (!fs::is_regular_file(f)) return;
-        if (f.extension() != ".loom") return;
+        if (f.extension() != ".loom" && f.extension() != ".lasm") return;
         const auto resolved = weakCanonical(f);
-        files.push_back(resolved);
-        recordModule(resolved);
+        if (std::find(files.begin(), files.end(), resolved) == files.end()) {
+            files.push_back(resolved);
+            recordModule(resolved);
+        }
     };
-    if (c.sources.empty()) {
+    bool isDefaultSources = c.sources.empty() || (c.sources.size() == 1 && c.sources[0] == "src/*.loom");
+    if (isDefaultSources) {
+        static const std::set<std::string> ignoredDirs = {
+            ".git", ".build", "build", "target", "dist", "out", "node_modules", "deps", ".loom", ".loom-cache"
+        };
         const auto src = root / "src";
-        if (!fs::is_directory(src)) throw Error("source directory not found: " + src.string());
-        for (const auto& entry : fs::recursive_directory_iterator(src)) if (entry.is_regular_file() && entry.path().extension() == ".loom") add(entry.path());
+        if (fs::is_directory(src)) {
+            for (const auto& entry : fs::recursive_directory_iterator(src)) {
+                if (entry.is_regular_file()) {
+                    auto ext = entry.path().extension();
+                    if (ext == ".loom" || ext == ".lasm") add(entry.path());
+                }
+            }
+        }
+        for (const auto& entry : fs::directory_iterator(root)) {
+            if (entry.is_directory()) {
+                std::string fname = entry.path().filename().string();
+                if (fname == "src" || ignoredDirs.count(fname) || fname.rfind(".", 0) == 0) continue;
+                for (const auto& subEntry : fs::recursive_directory_iterator(entry.path())) {
+                    if (subEntry.is_regular_file()) {
+                        auto ext = subEntry.path().extension();
+                        if (ext == ".loom" || ext == ".lasm") add(subEntry.path());
+                    }
+                }
+            } else if (entry.is_regular_file()) {
+                auto ext = entry.path().extension();
+                if (ext == ".loom" || ext == ".lasm") add(entry.path());
+            }
+        }
+        if (files.empty()) {
+            throw Error("no .loom or .lasm source files found in workspace");
+        }
     } else {
         for (const auto& pattern : c.sources) {
             fs::path rel(pattern);
@@ -826,17 +931,55 @@ std::string mermaidLabel(std::string value) {
     }
     return out;
 }
-DependencyModel analyzeDependencies(const std::vector<fs::path>& sources, const fs::path& compiler) {
+fs::path findLasmCompiler(const char* argv0);
+DependencyModel analyzeDependencies(const std::vector<fs::path>& sources, const fs::path& compiler, const std::string& sdkPath = "") {
     const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
     fs::path dataPath = fs::temp_directory_path() / ("loom-deps-" + std::to_string(stamp) + ".tsv");
+    std::vector<fs::path> targetSources;
+    std::vector<std::size_t> sourceIndexMap;
+    bool isLasmCompiler = (compiler.string().find("loom-lasm") != std::string::npos || compiler.string().find("loomc-lasm") != std::string::npos);
+    for (std::size_t i = 0; i < sources.size(); ++i) {
+        if (!isLasmCompiler && sources[i].extension() == ".lasm") continue;
+        sourceIndexMap.push_back(i);
+        targetSources.push_back(sources[i]);
+    }
+    DependencyModel model;
+    if (targetSources.empty()) return model;
+
+    std::vector<fs::path> tempLasmBindings;
+    fs::path tempInlineDir = fs::temp_directory_path() / ("loom-inline-" + std::to_string(stamp));
+    if (!isLasmCompiler) {
+        std::vector<fs::path> shadowedTargetSources;
+        std::vector<fs::path> inlineLasmFiles;
+        loom_inline::preprocessLoomSources(targetSources, tempInlineDir, "", shadowedTargetSources, inlineLasmFiles);
+        targetSources = std::move(shadowedTargetSources);
+
+        fs::path lasmCompiler = findLasmCompiler("");
+        for (std::size_t i = 0; i < sources.size(); ++i) {
+            if (sources[i].extension() != ".lasm") continue;
+            fs::path bPath = fs::temp_directory_path() / ("loom-bind-" + std::to_string(stamp) + "-" + std::to_string(i) + ".loom");
+            if (runCommand({lasmCompiler.string(), "--emit-loom", bPath.string(), sources[i].string()}) == 0 && fs::is_regular_file(bPath)) {
+                tempLasmBindings.push_back(bPath);
+            }
+        }
+    }
+
     std::vector<std::string> command{compiler.string(), "--graph-data", "--output", dataPath.string()};
-    for (const auto& source : sources) command.push_back(source.string());
+    if (!sdkPath.empty()) {
+        command.push_back("--sdk");
+        command.push_back(sdkPath);
+        command.push_back("-I");
+        command.push_back((fs::path(sdkPath) / "stdlib").string());
+    }
+    for (const auto& source : targetSources) command.push_back(source.string());
+    for (const auto& b : tempLasmBindings) command.push_back(b.string());
     const int status = runCommand(command);
+    for (const auto& b : tempLasmBindings) { std::error_code ig; fs::remove(b, ig); }
+    { std::error_code ig; fs::remove_all(tempInlineDir, ig); }
     if (status != 0) {
         std::error_code ignored; fs::remove(dataPath, ignored);
         throw ChildFailure(status);
     }
-    DependencyModel model;
     std::ifstream input(dataPath);
     std::error_code ignored; fs::remove(dataPath, ignored);
     if (!input) throw Error("compiler did not produce dependency analysis data");
@@ -853,32 +996,37 @@ DependencyModel analyzeDependencies(const std::vector<fs::path>& sources, const 
         if (columns.empty()) continue;
         if (columns[0] == "BLOCK" && columns.size() == 4) {
             const auto index = static_cast<std::size_t>(std::stoull(columns[1]));
-            if (index >= 100000) continue;
-            if (index >= sources.size()) throw Error("compiler returned an invalid source index during dependency analysis");
-            model.blocks.push_back({index, columns[2], static_cast<std::size_t>(std::stoull(columns[3]))});
+            if (index >= 100000 || (index >= targetSources.size() && index < targetSources.size() + tempLasmBindings.size())) continue;
+            if (index >= targetSources.size()) throw Error("compiler returned an invalid source index during dependency analysis");
+            const auto mappedIndex = sourceIndexMap[index];
+            model.blocks.push_back({mappedIndex, columns[2], static_cast<std::size_t>(std::stoull(columns[3]))});
         } else if (columns[0] == "GLOBAL" && columns.size() == 5) {
             const auto index = static_cast<std::size_t>(std::stoull(columns[1]));
-            if (index >= 100000) continue;
-            if (index >= sources.size()) throw Error("compiler returned an invalid global source index");
-            VariableNode v; v.source = index; v.name = columns[2]; v.type = columns[3]; v.kind = "global"; v.line = std::stoull(columns[4]);
+            if (index >= 100000 || (index >= targetSources.size() && index < targetSources.size() + tempLasmBindings.size())) continue;
+            if (index >= targetSources.size()) throw Error("compiler returned an invalid global source index");
+            const auto mappedIndex = sourceIndexMap[index];
+            VariableNode v; v.source = mappedIndex; v.name = columns[2]; v.type = columns[3]; v.kind = "global"; v.line = std::stoull(columns[4]);
             declarationKeys.emplace("@" + v.name, declarations.size()); declarations.push_back(std::move(v));
         } else if (columns[0] == "LOCAL" && columns.size() == 7) {
             const auto index = static_cast<std::size_t>(std::stoull(columns[1]));
-            if (index >= 100000) continue;
-            if (index >= sources.size()) throw Error("compiler returned an invalid variable source index");
-            VariableNode v; v.source = index; v.owner = columns[2]; v.name = columns[3]; v.type = columns[4]; v.kind = columns[5];
+            if (index >= 100000 || (index >= targetSources.size() && index < targetSources.size() + tempLasmBindings.size())) continue;
+            if (index >= targetSources.size()) throw Error("compiler returned an invalid variable source index");
+            const auto mappedIndex = sourceIndexMap[index];
+            VariableNode v; v.source = mappedIndex; v.owner = columns[2]; v.name = columns[3]; v.type = columns[4]; v.kind = columns[5];
             v.line = std::stoull(columns[6]);
             declarationKeys.emplace(v.owner + "::" + v.name, declarations.size()); declarations.push_back(std::move(v));
         } else if (columns[0] == "CALL" && columns.size() == 5) {
             const auto index = static_cast<std::size_t>(std::stoull(columns[1]));
-            if (index >= 100000) continue;
-            if (index >= sources.size()) throw Error("compiler returned an invalid call source index during dependency analysis");
-            callRows.push_back({columns[2], columns[3], index, std::stoull(columns[4])});
+            if (index >= 100000 || (index >= targetSources.size() && index < targetSources.size() + tempLasmBindings.size())) continue;
+            if (index >= targetSources.size()) throw Error("compiler returned an invalid call source index during dependency analysis");
+            const auto mappedIndex = sourceIndexMap[index];
+            callRows.push_back({columns[2], columns[3], mappedIndex, std::stoull(columns[4])});
         } else if ((columns[0] == "READ" || columns[0] == "WRITE") && columns.size() == 5) {
             const auto index = static_cast<std::size_t>(std::stoull(columns[1]));
             if (index >= 100000) continue;
-            if (index >= sources.size()) throw Error("compiler returned an invalid access source index");
-            accessRows.push_back({columns[2], columns[3], columns[0] == "READ" ? "reads" : "writes", index, std::stoull(columns[4])});
+            if (index >= targetSources.size()) throw Error("compiler returned an invalid access source index");
+            const auto mappedIndex = sourceIndexMap[index];
+            accessRows.push_back({columns[2], columns[3], columns[0] == "READ" ? "reads" : "writes", mappedIndex, std::stoull(columns[4])});
         } else throw Error("compiler returned malformed dependency analysis data");
     }
     std::unordered_map<std::string, std::size_t> blockByName;
@@ -1051,6 +1199,32 @@ int runCommandToFile(const std::vector<std::string>& args, const fs::path& outpu
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
 #endif
 }
+int runLinkerFiltered(const std::vector<std::string>& args) {
+#ifdef _WIN32
+    return runCommand(args);
+#else
+    fs::path errPath = fs::temp_directory_path() / ("loom_ld_" + std::to_string(static_cast<long>(getpid())) + ".err");
+    std::string command;
+    for (const auto& arg : args) { if (!command.empty()) command += ' '; command += shellQuote(arg); }
+    command += " 2> " + shellQuote(errPath.string());
+    const int rawStatus = std::system(command.c_str());
+    const int exitCode = (rawStatus == -1) ? 127 : (WIFEXITED(rawStatus) ? WEXITSTATUS(rawStatus) : 128);
+    std::ifstream in(errPath);
+    if (in) {
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.find("ld: warning: ignoring duplicate libraries:") != std::string::npos) continue;
+            if (line.find("was built for newer") != std::string::npos &&
+                (line.find("ld: warning: object file") != std::string::npos ||
+                 line.find("ld: warning: building for macOS") != std::string::npos)) continue;
+            std::cerr << line << "\n";
+        }
+    }
+    std::error_code ec;
+    fs::remove(errPath, ec);
+    return exitCode;
+#endif
+}
 fs::path loomcPath(const char* argv0) {
     if (const char* overridePath = std::getenv("LOOMC")) if (*overridePath) return overridePath;
     const fs::path arg(argv0);
@@ -1065,6 +1239,34 @@ fs::path loomcPath(const char* argv0) {
     for (const auto& candidate : {fs::current_path() / "bin" / "loomc", fs::current_path() / "loomc"})
         if (fs::is_regular_file(candidate)) return candidate;
     return "loomc";
+}
+
+fs::path findLasmCompiler(const char* argv0) {
+    if (const char* overridePath = std::getenv("LOOMC_LASM")) {
+        if (*overridePath && fs::is_regular_file(overridePath)) return overridePath;
+    }
+    if (const char* home = std::getenv("HOME")) {
+        for (const auto& rel : {
+            "/.loom/toolchains/loom-lasm/bin/loom-lasm",
+            "/.loom/toolchains/loom-lasm/bin/loomc-lasm",
+            "/.loom/toolchains/loom-lasm/bin/loomc",
+            "/.local/bin/loom-lasm",
+            "/.local/bin/loomc-lasm",
+            "/Desktop/loom-lasm/build/loom-lasm",
+            "/Desktop/loom-libraries/toolchains/loom-lasm/bin/loom-lasm"
+        }) {
+            fs::path p = fs::path(home) / fs::path(rel).relative_path();
+            if (fs::is_regular_file(p)) return p;
+        }
+    }
+    const fs::path arg(argv0);
+    if (arg.has_parent_path()) {
+        for (const auto& name : {"loom-lasm", "loomc-lasm"}) {
+            const auto sibling = weakCanonical(fs::absolute(arg).parent_path() / name);
+            if (fs::is_regular_file(sibling)) return sibling;
+        }
+    }
+    return "loom-lasm";
 }
 
 inline void setEnvVar(const std::string& name, const std::string& value) {
@@ -1463,7 +1665,7 @@ void installFromRegistry(const std::string& kind, const std::string& name, const
             if (fs::is_directory(tcRoot, ec)) {
                 for (const auto& entry : fs::directory_iterator(tcRoot, ec)) {
                     if (entry.is_directory(ec) && toLower(entry.path().filename().string()) == lowerName) {
-                        std::string ver = "1.5.0";
+                        std::string ver = "1.7.0";
                         fs::path tf = entry.path() / "toolchain.toml";
                         if (fs::exists(tf, ec)) {
                             std::ifstream f(tf);
@@ -1529,7 +1731,7 @@ void removeLibrary(const std::string& name) {
 struct ToolchainInfo {
     std::string name;
     std::string kind;
-    std::string version = "1.5.0";
+    std::string version = "1.7.0";
     std::string description;
     fs::path rootDir;
     fs::path loomcPath;
@@ -1693,7 +1895,7 @@ inline std::vector<ToolchainInfo> listInstalledToolchains(const char* argv0 = nu
             ToolchainInfo nat;
             nat.name = "native";
             nat.kind = "native";
-            nat.version = "1.5.0";
+            nat.version = "1.7.0";
             nat.description = "Loom Native Desktop Toolchain (workspace development)";
             nat.rootDir = fs::current_path();
             nat.loomcPath = localLoomc;
@@ -1790,7 +1992,7 @@ inline ToolchainInfo resolveActiveToolchain(
         if (fs::is_regular_file(fallbackLoomc, ec)) {
             activeTc.name = requested;
             activeTc.kind = (requested == "rp2040" || requested.find("cortex") != std::string::npos) ? "rp2040" : "native";
-            activeTc.version = "1.5.0";
+            activeTc.version = "1.7.0";
             activeTc.rootDir = fs::current_path();
             activeTc.loomcPath = fallbackLoomc;
             activeTc.sdkPath = fs::current_path() / "sdk";
@@ -1826,7 +2028,7 @@ void initProjectFiles(const fs::path& targetDir, const std::string& name, bool r
         std::ofstream config(targetDir / "config.toml");
         config << "[project]\n"
                << "name = \"" << name << "\"\n"
-               << "version = \"1.5.0\"\n\n"
+               << "version = \"1.7.0\"\n\n"
                << "[build]\n"
                << "main = \"src/main.loom\"\n"
                << "sources = [\"src/*.loom\"]\n"
@@ -1844,16 +2046,18 @@ void initProjectFiles(const fs::path& targetDir, const std::string& name, bool r
         main << "Module Main\n\n"
              << "Block Main\n"
              << "Declares\n"
-             << "    LED_PIN : Constant Gpio.Pin = Gpio.PICO_LED_PIN\n"
+             << "    LED  : Gpio.Pin = 25\n"
+             << "    Usb  : Usb_Cdc.Serial\n"
              << "    Tick : Unsigned_32 = 0\n"
              << "Implements\n"
-             << "    Gpio.Init_Output(LED_PIN)\n"
+             << "    LED.Init_Output()\n"
+             << "    Usb.Init()\n"
              << "    Time.Sleep_MS(500)\n"
              << "    Print(\"Raspberry Pi Pico initialized!\\n\")\n\n"
              << "    Loop\n"
-             << "        LED_PIN.Toggle\n"
+             << "        LED.Toggle()\n"
              << "        Tick = Tick + 1\n"
-             << "        If Usb_Cdc.Is_Configured()\n"
+             << "        If Usb.Is_Configured()\n"
              << "            Print(\"Blink tick=<Tick>\\n\")\n"
              << "        End If\n"
              << "        Time.Sleep_MS(500)\n"
@@ -1866,13 +2070,40 @@ void initProjectFiles(const fs::path& targetDir, const std::string& name, bool r
 
         std::ofstream readme(targetDir / "README.md");
         readme << "# " << name << "\n\n"
-               << "Bare-metal RP2040 firmware written in Loom v1.5.0 for the Raspberry Pi Pico.\n\n"
+               << "Bare-metal RP2040 firmware written in Loom v1.7.0 for the Raspberry Pi Pico.\n\n"
                << "## Building & Flashing\n\n"
                << "```bash\nloom build\nloom flash --monitor\n```\n";
-        if (!readme || !gitignore) throw Error("failed to write project support files");
+
+        std::ofstream wokwiToml(targetDir / "wokwi.toml");
+        wokwiToml << "[wokwi]\n"
+                  << "version = 1\n"
+                  << "firmware = \"target/" << name << ".uf2\"\n"
+                  << "elf = \"target/" << name << "\"\n";
+
+        std::ofstream diagramJson(targetDir / "diagram.json");
+        diagramJson << "{\n"
+                    << "  \"version\": 1,\n"
+                    << "  \"author\": \"Loom RP2040\",\n"
+                    << "  \"editor\": \"wokwi\",\n"
+                    << "  \"parts\": [\n"
+                    << "    {\n"
+                    << "      \"type\": \"wokwi-pi-pico\",\n"
+                    << "      \"id\": \"pico\",\n"
+                    << "      \"top\": 0,\n"
+                    << "      \"left\": 0,\n"
+                    << "      \"attrs\": {}\n"
+                    << "    }\n"
+                    << "  ],\n"
+                    << "  \"connections\": [\n"
+                    << "    [ \"pico:GP0\", \"$serialMonitor:RX\", \"\", [] ],\n"
+                    << "    [ \"pico:GP1\", \"$serialMonitor:TX\", \"\", [] ]\n"
+                    << "  ],\n"
+                    << "  \"dependencies\": {}\n"
+                    << "}\n";
+        if (!readme || !gitignore || !wokwiToml || !diagramJson) throw Error("failed to write project support files");
     } else {
         std::ofstream config(targetDir / "config.toml");
-        config << "[project]\nname = \"" << name << "\"\nversion = \"1.5.0\"\n\n[build]\nmain = \"src/main.loom\"\nsources = [\"src/*.loom\"]\ntarget-dir = \"target\"\nexecutable = \"" << name << "\"\n\n[toolchain]\nclang = \"clang\"\n";
+        config << "[project]\nname = \"" << name << "\"\nversion = \"1.7.0\"\n\n[build]\nmain = \"src/main.loom\"\nsources = [\"src/*.loom\"]\ntarget-dir = \"target\"\nexecutable = \"" << name << "\"\n\n[toolchain]\nclang = \"clang\"\n";
         if (!config) throw Error("failed to write config.toml");
 
         std::ofstream main(targetDir / "src" / "main.loom");
@@ -1906,7 +2137,8 @@ void createProject(const std::string& name, bool rp2040 = false) {
         std::cout << col.bold << col.green << "Created Loom RP2040 project " << col.cyan << name << col.reset << "\n"
                   << "  Target:    Raspberry Pi Pico (Cortex-M0+, thumbv6m-none-eabi)\n"
                   << "  Config:    config.toml\n"
-                  << "  Main:      src/main.loom\n\n"
+                  << "  Main:      src/main.loom\n"
+                  << "  Wokwi:     wokwi.toml, diagram.json\n\n"
                   << "Next steps:\n"
                   << "  cd " << shellQuote(name) << "\n"
                   << "  loom build\n"
@@ -2108,7 +2340,7 @@ void printMemoryFootprint(const fs::path& elfPath, const ToolchainInfo& tc, bool
     std::cout << "    SRAM VTOR: " << col.bold << "0x20040000" << col.reset << " (Relocated Scratchpad 0, 12-cycle IRQs)\n\n" << std::flush;
 }
 
-void buildProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool quiet = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false) {
+void buildProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool quiet = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false, bool safetyProfile = false, bool strictBsp = false, const std::string& cliCpu = "", const std::string& emitCHeader = "", const std::string& diagnosticFormat = "") {
     const fs::path configPath = weakCanonical(configFile);
     const fs::path root = weakCanonical(configPath.parent_path());
     const Config config = readConfig(configPath);
@@ -2142,7 +2374,7 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
     }
 
     if (!quiet) {
-        std::cout << col.bold << col.cyan << "✦ Loom 1.5.0" << col.reset
+        std::cout << col.bold << col.cyan << "✦ Loom 1.7.0" << col.reset
                   << col.dim << " | " << col.reset
                   << col.bold << "Building " << config.name << col.reset << "\n"
                   << col.dim << "  Project:     " << col.reset << config.name << " (" << config.main << ")\n"
@@ -2164,11 +2396,12 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
         if (!sanitize.empty()) {
             std::cout << col.dim << "  Sanitizer:   " << col.reset << sanitize << "\n";
         }
+        std::cout << std::flush;
     }
 
     std::error_code ecMmd;
     fs::remove(root / "loom-deps.mmd", ecMmd);
-    const auto analysis = analyzeDependencies(sources, compiler);
+    const auto analysis = analyzeDependencies(sources, compiler, activeTc.sdkPath.string());
     const auto mainSource = workspacePath(root, config.main, "build.main");
     const auto mainIndex = static_cast<std::size_t>(std::distance(sources.begin(), std::find(sources.begin(), sources.end(), mainSource)));
     const auto mainDecl = std::find_if(analysis.blocks.begin(), analysis.blocks.end(), [&](const BlockNode& b) {
@@ -2210,8 +2443,29 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
         const fs::path cacheFile = cacheDir / (toLower(config.name) + (currentTarget.empty() ? "" : ("_" + currentTarget)) + ".cache");
         const std::string cacheKey = computeBuildCacheKey(sources, compiler.string(), release, debug, sanitize, currentTarget, config.cpu, sizeOpt);
 
+        std::vector<fs::path> loomSources;
+        std::vector<fs::path> lasmSources;
+        for (const auto& s : sources) {
+            if (s.extension() == ".lasm") lasmSources.push_back(s);
+            else loomSources.push_back(s);
+        }
+        const bool isLasmTc = (activeTc.kind == "loom-lasm");
+        std::unordered_set<std::string> inlineLasmSet;
+        if (!isLasmTc && !loomSources.empty()) {
+            std::vector<fs::path> shadowedLoom;
+            std::vector<fs::path> inlineLasm;
+            loom_inline::preprocessLoomSources(loomSources, objectDir / "inline_lasm", effectiveTarget, shadowedLoom, inlineLasm);
+            loomSources = std::move(shadowedLoom);
+            for (const auto& il : inlineLasm) {
+                lasmSources.push_back(il);
+                inlineLasmSet.insert(il.string());
+            }
+        }
+        const bool hasLoomSources = !loomSources.empty();
+        const bool hasLasmSources = !lasmSources.empty();
+
         bool canUseCachedObject = false;
-        if (!noCache && fs::is_regular_file(object) && fs::is_regular_file(cacheFile)) {
+        if (!noCache && (!hasLoomSources || fs::is_regular_file(object)) && fs::is_regular_file(cacheFile)) {
             std::ifstream cin(cacheFile);
             std::string prevKey;
             if (cin >> prevKey && prevKey == cacheKey) {
@@ -2234,60 +2488,137 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
 
         if (canUseCachedObject) {
             if (!quiet) {
-                std::cout << "  " << col.bold << col.cyan << "✔" << col.reset << " [cache] " << sources.size() << " Loom sources "
-                          << col.dim << "->" << col.reset << " " << object.lexically_relative(root).generic_string() << "\n" << std::flush;
+                std::cout << "  " << col.bold << col.cyan << "✔" << col.reset << " [cache] " << sources.size() << " Loom/LASM sources\n" << std::flush;
             }
         } else {
-            std::vector<std::string> compile{compiler.string(), "--object", "--output", object.string()};
-            if (isBaremetal) {
-                compile.push_back("--baremetal");
-            } else {
-                compile.push_back("--entry");
+            std::vector<fs::path> generatedLasmBindings;
+            if (!isLasmTc && hasLasmSources && hasLoomSources) {
+                fs::path lasmCompiler = findLasmCompiler(argv0);
+                for (const auto& lasmPath : lasmSources) {
+                    if (inlineLasmSet.count(lasmPath.string())) continue;
+                    fs::path bindingPath = objectDir / (lasmPath.stem().string() + "_lasm_bindings.loom");
+                    std::vector<std::string> bindCmd{lasmCompiler.string(), "--emit-loom", bindingPath.string()};
+                    if (!diagnosticFormat.empty()) bindCmd.push_back("--diagnostic-format=" + diagnosticFormat);
+                    bindCmd.push_back(lasmPath.string());
+                    int bindStatus = runCommand(bindCmd);
+                    if (bindStatus != 0) {
+                        if (activeTargets.size() == 1) throw ChildFailure(bindStatus);
+                    } else {
+                        generatedLasmBindings.push_back(bindingPath);
+                    }
+                }
             }
-            if (!effectiveTarget.empty()) {
-                compile.push_back("--target");
-                compile.push_back(effectiveTarget);
-            }
-            if (!effectiveCpu.empty()) {
-                compile.push_back("--cpu");
-                compile.push_back(effectiveCpu);
-            }
-            if (!activeTc.sdkPath.empty()) {
-                compile.push_back("--sdk");
-                compile.push_back(activeTc.sdkPath.string());
-            }
-            if (sizeOpt) compile.push_back("--size");
-            else if (release) compile.push_back("--release");
-            if (debug) compile.push_back("-g");
-            if (!sanitize.empty()) compile.push_back("--sanitize=" + sanitize);
-            if (optReport) compile.push_back("--opt-report");
-            for (const auto& sdkDir : sdkDirs) {
-                compile.push_back("-I");
-                compile.push_back(sdkDir.string());
-            }
-            for (const auto& source : sources) compile.push_back(source.string());
-            if (verbose) {
-                std::cout << "  Command: " << shellQuote(compiler.string()) << " --object --output "
-                          << shellQuote(object.string()) << " <" << sources.size() << " sources>\n";
-            }
-            const int compileStatus = runCommand(compile);
-            if (compileStatus != 0) {
-                art.success = false;
-                art.outputPath = object.lexically_relative(root).generic_string();
-                art.sizeStr = "0 B";
-                artifacts.push_back(art);
-                if (activeTargets.size() == 1) throw ChildFailure(compileStatus);
-                continue;
+            if (hasLoomSources || isLasmTc) {
+                std::vector<fs::path> activeCompileSources;
+                for (const auto& b : generatedLasmBindings) {
+                    activeCompileSources.push_back(b);
+                }
+                const auto& baseSources = (!isLasmTc && hasLoomSources) ? loomSources : sources;
+                for (const auto& s : baseSources) {
+                    activeCompileSources.push_back(s);
+                }
+                std::vector<std::string> compile{compiler.string(), "--object", "--output", object.string()};
+                if (isBaremetal) {
+                    compile.push_back("--baremetal");
+                } else {
+                    compile.push_back("--entry");
+                }
+                if (!effectiveTarget.empty()) {
+                    compile.push_back("--target");
+                    compile.push_back(effectiveTarget);
+                }
+                if (!effectiveCpu.empty()) {
+                    compile.push_back("--cpu");
+                    compile.push_back(effectiveCpu);
+                } else if (!cliCpu.empty()) {
+                    compile.push_back("--cpu");
+                    compile.push_back(cliCpu);
+                }
+                if (!activeTc.sdkPath.empty()) {
+                    compile.push_back("--sdk");
+                    compile.push_back(activeTc.sdkPath.string());
+                }
+                if (sizeOpt) compile.push_back("--size");
+                else if (release) compile.push_back("--release");
+                if (debug) compile.push_back("-g");
+                if (!sanitize.empty()) compile.push_back("--sanitize=" + sanitize);
+                if (optReport) compile.push_back("--opt-report");
+                if (safetyProfile) compile.push_back("--safety-profile");
+                if (strictBsp) compile.push_back("--strict-bsp");
+                if (!emitCHeader.empty()) {
+                    compile.push_back("--emit-c-header");
+                    compile.push_back(emitCHeader);
+                }
+                if (!diagnosticFormat.empty()) {
+                    compile.push_back("--diagnostic-format=" + diagnosticFormat);
+                }
+                for (const auto& sdkDir : sdkDirs) {
+                    compile.push_back("-I");
+                    compile.push_back(sdkDir.string());
+                }
+                for (const auto& source : activeCompileSources) compile.push_back(source.string());
+                if (verbose) {
+                    std::cout << "  Command: " << shellQuote(compiler.string()) << " --object --output "
+                              << shellQuote(object.string()) << " <" << activeCompileSources.size() << " sources>\n";
+                }
+                const int compileStatus = runCommand(compile);
+                if (compileStatus != 0) {
+                    art.success = false;
+                    art.outputPath = object.lexically_relative(root).generic_string();
+                    art.sizeStr = "0 B";
+                    artifacts.push_back(art);
+                    if (activeTargets.size() == 1) throw ChildFailure(compileStatus);
+                    continue;
+                }
             }
             std::ofstream cout(cacheFile);
             cout << cacheKey << "\n";
             if (!quiet) {
-                std::cout << "  " << col.bold << col.green << "✔" << col.reset << " Compiled " << sources.size() << " Loom sources "
-                          << col.dim << "->" << col.reset << " " << object.lexically_relative(root).generic_string() << "\n" << std::flush;
+                std::cout << "  " << col.bold << col.green << "✔" << col.reset << " Compiled " << sources.size() << " Loom/LASM sources "
+                          << (hasLoomSources ? ("-> " + object.lexically_relative(root).generic_string()) : "") << "\n" << std::flush;
             }
         }
 
         std::vector<fs::path> extraObjects;
+        if (!isLasmTc && hasLasmSources) {
+            fs::path lasmCompiler = findLasmCompiler(argv0);
+            for (const auto& lasmPath : lasmSources) {
+                fs::path lasmObj = objectDir / (lasmPath.stem().string() + "_lasm.o");
+                extraObjects.push_back(lasmObj);
+                if (!canUseCachedObject || !fs::is_regular_file(lasmObj)) {
+                    std::vector<std::string> lasmCmd{lasmCompiler.string(), "--object", "--output", lasmObj.string()};
+                    if (!effectiveTarget.empty()) {
+                        lasmCmd.push_back("--target");
+                        lasmCmd.push_back(effectiveTarget);
+                    }
+                    if (!effectiveCpu.empty()) {
+                        lasmCmd.push_back("--cpu");
+                        lasmCmd.push_back(effectiveCpu);
+                    } else if (!cliCpu.empty()) {
+                        lasmCmd.push_back("--cpu");
+                        lasmCmd.push_back(cliCpu);
+                    }
+                    if (sizeOpt) lasmCmd.push_back("--size");
+                    else if (release) lasmCmd.push_back("--release");
+                    if (debug) lasmCmd.push_back("-g");
+                    if (!diagnosticFormat.empty()) lasmCmd.push_back("--diagnostic-format=" + diagnosticFormat);
+                    lasmCmd.push_back(lasmPath.string());
+                    if (verbose) {
+                        std::cout << "  Command: " << shellQuote(lasmCompiler.string()) << " --object --output "
+                                  << shellQuote(lasmObj.string()) << " " << shellQuote(lasmPath.string()) << "\n";
+                    }
+                    int lasmStatus = runCommand(lasmCmd);
+                    if (lasmStatus != 0) {
+                        art.success = false;
+                        art.outputPath = lasmObj.lexically_relative(root).generic_string();
+                        art.sizeStr = "0 B";
+                        artifacts.push_back(art);
+                        if (activeTargets.size() == 1) throw ChildFailure(lasmStatus);
+                        continue;
+                    }
+                }
+            }
+        }
         if (!config.assemblySources.empty()) {
             for (const auto& asmPat : config.assemblySources) {
                 fs::path asmPath;
@@ -2447,7 +2778,7 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
             }
         }
         if (!isRp2040) {
-            command.push_back(object.string());
+            if (hasLoomSources || isLasmTc) command.push_back(object.string());
             for (const auto& extraObj : extraObjects) command.push_back(extraObj.string());
             for (const auto& linkArg : config.linkArgs) command.push_back(linkArg);
             command.push_back("-o"); command.push_back(stagedOutput.string());
@@ -2459,7 +2790,7 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
             std::cout << "\n";
         }
 
-        int linkStatus = runCommand(command);
+        int linkStatus = verbose ? runCommand(command) : runLinkerFiltered(command);
         if (linkStatus != 0) {
             std::error_code ignored; fs::remove(stagedOutput, ignored);
             art.success = false;
@@ -2532,7 +2863,97 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
     }
 
     if (succeeded < static_cast<int>(activeTargets.size())) {
-        throw ChildFailure(1);
+        throw ChildFailure(1, "build");
+    }
+}
+
+void checkProject(const fs::path& configFile, const char* argv0, bool verbose = false, bool quiet = false, const std::string& cliToolchain = "", bool safetyProfile = false, bool strictBsp = false, const std::string& diagnosticFormat = "") {
+    const auto startTime = std::chrono::steady_clock::now();
+    const bool jsonMode = (diagnosticFormat == "json");
+    const bool suppressUi = quiet || jsonMode;
+    const Colors col = Colors::detect(false);
+    const fs::path configPath = weakCanonical(configFile);
+    if (!fs::exists(configPath)) throw Error("missing config file '" + configPath.string() + "'", "L0010", "run 'loom init' in a project directory or pass --config <path>");
+    const fs::path root = weakCanonical(configPath.parent_path());
+    const Config config = readConfig(configPath);
+    const ToolchainInfo activeTc = resolveActiveToolchain(cliToolchain, config.toolchain, config, argv0);
+    setEnvVar("LOOM_TOOLCHAIN_KIND", activeTc.kind);
+    const auto sdkDirs = getSdkIncludeDirs(argv0, activeTc.sdkPath.string());
+    const auto sources = sourceFiles(root, config, sdkDirs);
+    const fs::path compiler = activeTc.loomcPath.empty() ? loomcPath(argv0) : activeTc.loomcPath;
+    if (compiler.empty() || !fs::exists(compiler)) throw Error("cannot find loomc compiler for toolchain '" + activeTc.name + "'", "L0011");
+    if (sources.empty()) throw Error("no .loom sources found in '" + config.main + "'", "L0012");
+
+    if (!suppressUi) {
+        std::cout << col.bold << col.cyan << "✦ Loom 1.7.0" << col.reset
+                  << col.dim << " | " << col.reset
+                  << col.bold << "Checking " << config.name << col.reset
+                  << col.dim << " (" << sources.size() << " files, toolchain: " << activeTc.name << ")" << col.reset << "\n" << std::flush;
+    }
+
+    std::vector<std::string> cmd{compiler.string(), "--check"};
+    if (!activeTc.sdkPath.empty()) {
+        cmd.push_back("--sdk");
+        cmd.push_back(activeTc.sdkPath.string());
+    }
+    if (safetyProfile) cmd.push_back("--safety-profile");
+    if (strictBsp) cmd.push_back("--strict-bsp");
+    if (!diagnosticFormat.empty()) cmd.push_back("--diagnostic-format=" + diagnosticFormat);
+    for (const auto& sdkDir : sdkDirs) {
+        cmd.push_back("-I");
+        cmd.push_back(sdkDir.string());
+    }
+    if (activeTc.kind != "loom-lasm") {
+        fs::path lasmCompiler = findLasmCompiler(argv0);
+        fs::path bindDir = root / "target";
+        std::error_code ec;
+        fs::create_directories(bindDir, ec);
+        std::vector<fs::path> rawLoom;
+        for (const auto& src : sources) {
+            if (src.extension() == ".loom") rawLoom.push_back(src);
+        }
+        std::vector<fs::path> shadowedLoom;
+        std::vector<fs::path> inlineLasm;
+        loom_inline::preprocessLoomSources(rawLoom, bindDir / "inline_lasm", activeTc.kind, shadowedLoom, inlineLasm);
+
+        for (const auto& src : sources) {
+            if (src.extension() != ".lasm") continue;
+            std::vector<std::string> lasmCheck{lasmCompiler.string(), "--check"};
+            if (!diagnosticFormat.empty()) lasmCheck.push_back("--diagnostic-format=" + diagnosticFormat);
+            lasmCheck.push_back(src.string());
+            int ls = runCommand(lasmCheck);
+            if (ls != 0) throw ChildFailure(ls, "check");
+
+            fs::path bindingPath = bindDir / (src.stem().string() + "_lasm_bindings.loom");
+            std::vector<std::string> bindCmd{lasmCompiler.string(), "--emit-loom", bindingPath.string(), src.string()};
+            if (runCommand(bindCmd) == 0 && fs::is_regular_file(bindingPath)) {
+                cmd.push_back(bindingPath.string());
+            }
+        }
+        for (const auto& il : inlineLasm) {
+            std::vector<std::string> lasmCheck{lasmCompiler.string(), "--check"};
+            if (!diagnosticFormat.empty()) lasmCheck.push_back("--diagnostic-format=" + diagnosticFormat);
+            lasmCheck.push_back(il.string());
+            int ls = runCommand(lasmCheck);
+            if (ls != 0) throw ChildFailure(ls, "check");
+        }
+        for (const auto& sl : shadowedLoom) {
+            cmd.push_back(sl.string());
+        }
+    } else {
+        for (const auto& src : sources) {
+            if (src.extension() == ".loom") cmd.push_back(src.string());
+        }
+    }
+    if (verbose && !suppressUi) {
+        std::cout << "  Command: " << shellQuote(compiler.string()) << " --check <" << sources.size() << " sources>\n" << std::flush;
+    }
+    int status = runCommand(cmd);
+    if (status != 0) throw ChildFailure(status, "check");
+    if (!suppressUi) {
+        double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
+        std::cout << "  " << col.bold << col.green << "✔" << col.reset << " Check passed ("
+                  << std::fixed << std::setprecision(2) << secs << "s)\n" << std::flush;
     }
 }
 
@@ -3230,8 +3651,8 @@ void addDependencyToProject(const fs::path& configFile, const std::string& pkgNa
     updateDependencies(configPath);
 }
 
-void runProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false) {
-    buildProject(configFile, argv0, release, verbose, /*quiet=*/!verbose, optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt);
+void runProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false, bool safetyProfile = false, bool strictBsp = false, bool quiet = false, const std::string& cliCpu = "", const std::string& diagnosticFormat = "") {
+    buildProject(configFile, argv0, release, verbose, /*quiet=*/quiet || (diagnosticFormat == "json"), optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, cliCpu, "", diagnosticFormat);
     const fs::path configPath = weakCanonical(configFile);
     const fs::path root = weakCanonical(configPath.parent_path());
     const Config config = readConfig(configPath);
@@ -3311,12 +3732,24 @@ void runProject(const fs::path& configFile, const char* argv0, bool release, boo
 #endif
     const fs::path previous = fs::current_path();
     fs::current_path(root);
-    if (verbose) {
-        std::cout << "\n" << col.bold << col.cyan << "Running " << col.reset << executable.lexically_relative(root).generic_string() << "\n" << std::flush;
+    if (!quiet && diagnosticFormat != "json") {
+        std::cout << col.bold << col.cyan << "Running " << col.reset << executable.lexically_relative(root).generic_string() << "\n" << std::flush;
     }
     const int status = runCommand({executable.string()});
     fs::current_path(previous);
-    if (status != 0) throw Error("program exited with status " + std::to_string(status));
+    if (status != 0) {
+        const Colors errCol = Colors::detect(true);
+        std::string sig = decodePosixSignal(status);
+        if (!sig.empty()) {
+            std::cerr << "\n" << errCol.bold << errCol.red << "loom: error[L0020]" << errCol.reset
+                      << errCol.bold << ": program terminated by " << sig << errCol.reset << "\n"
+                      << errCol.cyan << "   = help" << errCol.reset << ": re-run with 'loom run -g' or 'loom run --sanitize=address' to inspect the crash\n";
+        } else {
+            std::cerr << "\n" << errCol.bold << errCol.red << "loom: error[L0021]" << errCol.reset
+                      << errCol.bold << ": program exited with status " << status << errCol.reset << "\n";
+        }
+        throw ProgramExit(status);
+    }
 }
 
 void cleanProject(const fs::path& configFile) {
@@ -3485,7 +3918,7 @@ void docProject(const fs::path& configFile, const char* argv0, const std::option
         << "<div class=\"container\">\n"
         << "<nav>\n"
         << "<h1>" << config.name << "</h1>\n"
-        << "<p style=\"color:#8b949e; font-size:0.9rem;\">Loom v1.5.0 Documentation</p>\n"
+        << "<p style=\"color:#8b949e; font-size:0.9rem;\">Loom v1.7.0 Documentation</p>\n"
         << "<h2>Symbols</h2>\n";
     for (const auto& item : items) {
         out << "<a href=\"#" << item.kind << "-" << item.name << "\">" << item.name << "</a>\n";
@@ -3883,9 +4316,10 @@ std::string formatLoomSource(const std::string& content) {
             indent = 1;
             continue;
         }
-        if (firstWord == "Block" || firstWord == "Record" || firstWord == "Enum") {
+        bool isRecordHeader = (firstWord == "Record" || ((firstWord == "Tagged" || firstWord == "Packed") && secondWord == "Record"));
+        if (firstWord == "Block" || isRecordHeader || firstWord == "Enum") {
             flushDecls(1);
-            inDecl = (firstWord == "Record");
+            inDecl = isRecordHeader;
             indent = 0;
             outLines[i] = line;
             indent = 1;
@@ -4075,7 +4509,7 @@ void runLsp(const char* argv0) {
 }
 
 void usage() {
-    std::cout << "Loom workspace tool 1.5.0\n\nUsage:\n"
+    std::cout << "Loom workspace tool 1.7.0\n\nUsage:\n"
                  "  loom new [--rp2040] <name>\n"\
                  "  loom init [--rp2040] [name]\n"\
                  "  loom add <package> [--version <req>] [--path <path>] [--git <url>] [--branch <branch>]\n"\
@@ -4093,8 +4527,9 @@ void usage() {
                  "  loom fetch [--config <path>]\n"
                  "  loom doc [--config <path>] [--output <path>]\n"
                  "  loom lsp\n"
-                 "  loom build [--release] [--size] [-g|--debug] [--sanitize=<type>] [--no-cache] [--opt-report] [--verbose] [--config <path>] [--toolchain <name>] [--target <triple>]\n"
-                 "  loom run [--release] [--size] [-g|--debug] [--sanitize=<type>] [--no-cache] [--verbose] [--config <path>] [--toolchain <name>]\n"
+                 "  loom check [--safety-profile] [--strict-bsp] [--diagnostic-format=json] [-q|--quiet] [--verbose] [--config <path>] [--toolchain <name>]\n"
+                 "  loom build [--release] [--size] [-g|--debug] [--sanitize=<type>] [--no-cache] [--opt-report] [--safety-profile] [--strict-bsp] [--cpu <cpu>] [--emit-c-header <path>] [--diagnostic-format=json] [-q|--quiet] [--verbose] [--config <path>] [--toolchain <name>] [--target <triple>]\n"
+                 "  loom run [--release] [--size] [-g|--debug] [--sanitize=<type>] [--no-cache] [--opt-report] [--safety-profile] [--strict-bsp] [--cpu <cpu>] [-q|--quiet] [--verbose] [--config <path>] [--toolchain <name>]\n"
                  "  loom clean [--config <path>]\n"
                  "  loom graph [--config <path>] [--view calls|data] [--format mermaid|json] [--output <path>] [--check] [--toolchain <name>]\n"
                  "  loom --help | --version\n\n"
@@ -4102,6 +4537,7 @@ void usage() {
                  "  new         Create a new Loom workspace\n"
                  "  init        Initialize a Loom workspace in the current directory\n"
                  "  add         Add a new dependency to config.toml and lockfile\n"
+                 "  check       Fast type-check and safety analysis without codegen or linking\n"
                  "  test        Execute unit and integration tests declared in Test blocks\n"
                  "  fmt         Format source code with canonical Loom indentation and style\n"
                  "  fetch       Fetch git dependencies specified in config.toml and update config.lock\n"
@@ -4123,14 +4559,21 @@ void usage() {
                  "  clean       Remove configured target directory and compilation cache\n"
                  "  graph       Generate a call or variable-access graph from compiler semantics\n\n"
                  "Flags:\n"
-                 "  --toolchain <name>  Override toolchain for this build (e.g. 'native')\n"
-                 "  --release           Aggressive optimizations (-O3, native host CPU features, dead strip)\n"
-                 "  --size              Optimize for minimal binary size (-Oz, -Wl,-dead_strip, strip symbols)\n"
-                 "  -g, --debug         Emit full DWARF debug info for lldb/gdb source-level stepping\n"
-                 "  --sanitize=<val>    Enable LLVM sanitizers (address, undefined, thread)\n"
-                 "  --no-cache          Bypass incremental compilation cache\n"
-                 "  --opt-report        Print comprehensive optimization report (folding, vectorization, bounds)\n"
-                 "  --verbose           Print verbose build and execution information\n\n"
+                 "  --toolchain <name>         Override toolchain for this build (e.g. 'native')\n"
+                 "  --target <triple>          Override LLVM target triple\n"
+                 "  --cpu <cpu>                Override target CPU (e.g. cortex-m0plus, apple-m2)\n"
+                 "  --release                  Aggressive optimizations (-O3, native host CPU features, dead strip)\n"
+                 "  --size                     Optimize for minimal binary size (-Oz, -Wl,-dead_strip, strip symbols)\n"
+                 "  -g, --debug                Emit full DWARF debug info for lldb/gdb source-level stepping\n"
+                 "  --sanitize=<val>           Enable LLVM sanitizers (address, undefined, thread)\n"
+                 "  --safety-profile           Enforce strict safety rules (bounded loops, stack, no recursion)\n"
+                 "  --strict-bsp               Run overflow/safety checks on SDK/BSP modules too\n"
+                 "  --emit-c-header <path>     Generate C FFI header from Loom exports (loom build)\n"
+                 "  --diagnostic-format=json   Emit machine-readable JSON compiler diagnostics\n"
+                 "  --no-cache                 Bypass incremental compilation cache\n"
+                 "  --opt-report               Print comprehensive optimization report (folding, vectorization, bounds)\n"
+                 "  -q, --quiet                Suppress build banner and progress output\n"
+                 "  --verbose                  Print verbose build and execution information\n\n"
                  "Call Mermaid defaults to loom-deps.mmd; data Mermaid to loom-data.mmd; JSON to loom-graph.json.\n"
                  "Output emits ANSI colors when connected to a terminal (respects NO_COLOR).\n";
 }
@@ -4144,7 +4587,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 1 || std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h") { usage(); return 0; }
         const std::string command = argv[1];
-        if (command == "--version" || command == "-V") { std::cout << "loom 1.5.0\n"; return 0; }
+        if (command == "--version" || command == "-V") { std::cout << "loom 1.7.0\n"; return 0; }
         if (command == "init") {
             bool rp2040 = false;
             std::string name;
@@ -4393,10 +4836,11 @@ int main(int argc, char** argv) {
             updateDependencies(config);
             return 0;
         }
-        if (command == "build" || command == "clean" || command == "run" || command == "graph") {
+        if (command == "build" || command == "check" || command == "clean" || command == "run" || command == "graph") {
             fs::path config = "config.toml";
-            bool release = false, sizeOpt = false, verbose = false, check = false;
+            bool release = false, sizeOpt = false, verbose = false, quiet = false, check = false;
             bool optReport = false;
+            bool safetyProfile = false, strictBsp = false;
             bool debug = false, noCache = false;
             std::string sanitize;
             std::string cliToolchain;
@@ -4404,15 +4848,26 @@ int main(int argc, char** argv) {
             std::string graphFormat = "mermaid";
             std::string graphView = "calls";
             std::string cliTarget;
+            std::string cliCpu;
+            std::string emitCHeader;
+            std::string diagnosticFormat;
             for (int i = 2; i < argc; ++i) {
                 const std::string arg = argv[i];
-                if (arg == "--release" && (command == "build" || command == "run")) release = true;
+                if (arg == "--help" || arg == "-h") { usage(); return 0; }
+                else if (arg == "--release" && (command == "build" || command == "run")) release = true;
                 else if ((arg == "--size" || arg == "-Oz") && (command == "build" || command == "run")) { sizeOpt = true; release = true; }
                 else if ((arg == "-g" || arg == "--debug") && (command == "build" || command == "run")) debug = true;
                 else if (arg.rfind("--sanitize=", 0) == 0 && (command == "build" || command == "run")) sanitize = arg.substr(11);
                 else if (arg == "--no-cache" && (command == "build" || command == "run")) noCache = true;
                 else if (arg == "--opt-report" && (command == "build" || command == "run")) optReport = true;
-                else if (arg == "--verbose" && (command == "build" || command == "run")) verbose = true;
+                else if (arg == "--safety-profile" && (command == "build" || command == "run" || command == "check")) safetyProfile = true;
+                else if (arg == "--strict-bsp" && (command == "build" || command == "run" || command == "check")) strictBsp = true;
+                else if ((arg == "-q" || arg == "--quiet") && (command == "build" || command == "run" || command == "check")) quiet = true;
+                else if (arg == "--verbose" && (command == "build" || command == "run" || command == "check")) verbose = true;
+                else if (arg == "--cpu" && i + 1 < argc && (command == "build" || command == "run")) cliCpu = argv[++i];
+                else if (arg.rfind("--cpu=", 0) == 0 && (command == "build" || command == "run")) cliCpu = arg.substr(6);
+                else if (arg == "--emit-c-header" && i + 1 < argc && command == "build") emitCHeader = argv[++i];
+                else if (arg.rfind("--diagnostic-format=", 0) == 0 && (command == "build" || command == "run" || command == "check")) diagnosticFormat = arg.substr(20);
                 else if (arg == "--check" && command == "graph") check = true;
                 else if (arg == "--config" && i + 1 < argc) config = argv[++i];
                 else if (arg == "--toolchain" && i + 1 < argc) cliToolchain = argv[++i];
@@ -4421,22 +4876,63 @@ int main(int argc, char** argv) {
                 else if (arg == "--output" && i + 1 < argc && command == "graph") graphOutput = fs::path(argv[++i]);
                 else if (arg == "--format" && i + 1 < argc && command == "graph") graphFormat = argv[++i];
                 else if (arg == "--view" && i + 1 < argc && command == "graph") graphView = argv[++i];
-                else throw Error("unknown argument: " + arg);
+                else {
+                    std::string sug = suggestClosest(arg, {
+                        "--release", "--size", "--debug", "--sanitize=", "--no-cache",
+                        "--opt-report", "--safety-profile", "--strict-bsp", "--quiet",
+                        "--verbose", "--config", "--toolchain", "--target", "--cpu",
+                        "--emit-c-header", "--diagnostic-format=json", "--help"
+                    });
+                    throw Error("unknown argument '" + arg + "' for 'loom " + command + "'", "L0002",
+                                sug.empty() ? "" : ("did you mean '" + sug + "'?"),
+                                "run 'loom " + command + " --help' to see valid options");
+                }
             }
-            if (command == "graph" && graphFormat != "mermaid" && graphFormat != "json") throw Error("unsupported graph format '" + graphFormat + "' (supported: mermaid, json)");
-            if (command == "graph" && graphView != "calls" && graphView != "data") throw Error("unsupported graph view '" + graphView + "' (supported: calls, data)");
-            if (command == "build") buildProject(config, argv[0], release, verbose, /*quiet=*/false, optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt);
-            else if (command == "run") runProject(config, argv[0], release, verbose, optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt);
+            if (command == "graph" && graphFormat != "mermaid" && graphFormat != "json") throw Error("unsupported graph format '" + graphFormat + "'", "L0003", "use --format mermaid or --format json");
+            if (command == "graph" && graphView != "calls" && graphView != "data") throw Error("unsupported graph view '" + graphView + "'", "L0004", "use --view calls or --view data");
+            if (command == "build") buildProject(config, argv[0], release, verbose, quiet || (diagnosticFormat == "json"), optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, cliCpu, emitCHeader, diagnosticFormat);
+            else if (command == "check") checkProject(config, argv[0], verbose, quiet, cliToolchain, safetyProfile, strictBsp, diagnosticFormat);
+            else if (command == "run") runProject(config, argv[0], release, verbose, optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, quiet, cliCpu, diagnosticFormat);
             else if (command == "graph") graphProject(config, argv[0], graphOutput, check, graphView, graphFormat, cliToolchain);
             else cleanProject(config);
             return 0;
         }
-        throw Error("unknown command '" + command + "' (use 'loom --help')");
+        {
+            std::string sug = suggestClosest(command, {
+                "new", "init", "add", "check", "test", "fmt", "fetch", "doc", "lsp",
+                "get", "install", "libraries", "uninstall", "toolchains", "use",
+                "flash", "monitor", "search", "publish", "update", "build", "run",
+                "clean", "graph"
+            });
+            throw Error("unknown command '" + command + "'", "L0001",
+                        sug.empty() ? "" : ("did you mean 'loom " + sug + "'?"),
+                        "run 'loom --help' to see all available commands");
+        }
     } catch (const Error& e) {
         const Colors errCol = Colors::detect(true);
-        std::cerr << errCol.bold << errCol.red << "loom: error: " << errCol.reset << errCol.bold << e.what() << errCol.reset << "\n";
+        if (!e.code.empty()) {
+            std::cerr << errCol.bold << errCol.red << "loom: error[" << e.code << "]" << errCol.reset
+                      << errCol.bold << ": " << e.what() << errCol.reset << "\n";
+        } else {
+            std::cerr << errCol.bold << errCol.red << "loom: error: " << errCol.reset
+                      << errCol.bold << e.what() << errCol.reset << "\n";
+        }
+        if (!e.help.empty()) {
+            std::cerr << errCol.cyan << "   = help" << errCol.reset << ": " << e.help << "\n";
+        }
+        if (!e.note.empty()) {
+            std::cerr << errCol.dim << "   = note" << errCol.reset << ": " << e.note << "\n";
+        }
         return 1;
+    } catch (const ProgramExit& e) {
+        return e.status;
     } catch (const ChildFailure& e) {
+        const Colors errCol = Colors::detect(true);
+        std::cerr << errCol.bold << errCol.red << "  ✗ " << e.context << " failed" << errCol.reset
+                  << errCol.dim << " (exit code " << e.status << ")" << errCol.reset << "\n";
+        if (e.showVerboseHint) {
+            std::cerr << errCol.dim << "   = note" << errCol.reset << ": re-run with '--verbose' to inspect full compiler and linker commands\n";
+        }
         return e.status;
     } catch (const std::exception& e) {
         const Colors errCol = Colors::detect(true);

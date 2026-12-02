@@ -133,3 +133,1298 @@ Implements
     Give (Events & 2) != 0
 End Tcp_Wait_Writable
 
+Enum Net_Error : Signed_32
+    Err_Io                 = 1
+    Err_Connection_Refused = 2
+    Err_Timed_Out          = 3
+    Err_Addr_In_Use        = 4
+    Err_Would_Block        = 5
+    Err_Host_Not_Found     = 6
+    Err_Broken_Pipe        = 7
+    Err_Tls_Handshake      = 8
+    Err_Invalid_Fd         = 9
+    Err_Closed             = 10
+End Net_Error
+
+Enum Shutdown_Mode : Signed_32
+    Shut_Read  = 0
+    Shut_Write = 1
+    Shut_Both  = 2
+End Shutdown_Mode
+
+Block Map_Last_Net_Error Produces Net_Error
+Declares
+    Code : Signed_32
+Implements
+    Code = loom_sock_last_error()
+    If Code == 2
+        Give Net_Error.Err_Connection_Refused
+    Else If Code == 3
+        Give Net_Error.Err_Timed_Out
+    Else If Code == 4
+        Give Net_Error.Err_Addr_In_Use
+    Else If Code == 5
+        Give Net_Error.Err_Would_Block
+    Else If Code == 6
+        Give Net_Error.Err_Host_Not_Found
+    Else If Code == 7
+        Give Net_Error.Err_Broken_Pipe
+    Else If Code == 8
+        Give Net_Error.Err_Tls_Handshake
+    Else If Code == 9
+        Give Net_Error.Err_Invalid_Fd
+    Else If Code == 10
+        Give Net_Error.Err_Closed
+    End If
+    Give Net_Error.Err_Io
+End Map_Last_Net_Error
+
+Block Resolve Takes
+    Host : String
+Produces String or Net_Error
+Declares
+    Ip : String
+Implements
+    Ip = loom_sock_resolve(Host)
+    If Ip == ""
+        Give Net_Error.Err_Host_Not_Found
+    End If
+    Give Ip
+End Resolve
+
+Block Resolve_All Takes
+    Host : String
+Produces String or Net_Error
+Declares
+    Raw : String
+Implements
+    Raw = loom_sock_resolve_all(Host)
+    If Raw == ""
+        Give Net_Error.Err_Host_Not_Found
+    End If
+    Give Raw
+End Resolve_All
+
+Tagged Record Tcp_Stream
+    Fd      : Signed_32
+    Is_Open : Boolean
+Drop
+    If Is_Open And Fd >= 0
+        _ = Tcp_Close(Fd)
+        Is_Open = False
+        Fd = -1
+    End If
+End Tcp_Stream
+
+Block Connect Takes
+    Mut This : Tcp_Stream
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Tcp_Connect(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Connect
+
+Block Connect_Timeout_MS Takes
+    Mut This   : Tcp_Stream
+    Host       : String
+    Port       : Unsigned_16
+    Timeout_Ms : Signed_32
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = loom_sock_connect_timeout(Host, Port as Signed_32, Timeout_Ms)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Connect_Timeout_MS
+
+Block Send Takes
+    This : Tcp_Stream
+    Data : Text
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Tcp_Send(This.Fd, Data)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send
+
+Block Send_All Takes
+    This : Tcp_Stream
+    Data : Text
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Tcp_Send_All(This.Fd, Data)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_All
+
+Block Send_Slice Takes
+    This : Tcp_Stream
+    Buf  : Unsigned_8 Slice
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Tcp_Send_Slice(This.Fd, Buf)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_Slice
+
+Block Receive Takes
+    This      : Tcp_Stream
+    Max_Bytes : Unsigned_64
+Produces Text or Net_Error
+Declares
+    Buf : Text
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Buf = Tcp_Receive(This.Fd, Max_Bytes)
+    Give Buf
+End Receive
+
+Block Receive_Exactly Takes
+    This       : Tcp_Stream
+    Byte_Count : Unsigned_64
+Produces Text or Net_Error
+Declares
+    Buf : Text
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Buf = Tcp_Receive_Exactly(This.Fd, Byte_Count)
+    Give Buf
+End Receive_Exactly
+
+Block Shutdown Takes
+    This : Tcp_Stream
+    Mode : Shutdown_Mode
+Produces Signed_32 or Net_Error
+Declares
+    Rc : Signed_32
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Rc = loom_sock_shutdown(This.Fd, Mode as Signed_32)
+    If Rc < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Shutdown
+
+Block Set_Timeout Takes
+    This       : Tcp_Stream
+    Timeout_Ms : Signed_32
+Produces Signed_32 or Net_Error
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Socket_Set_Timeout(This.Fd, Timeout_Ms) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Timeout
+
+Block Set_Nonblocking Takes
+    This        : Tcp_Stream
+    Nonblocking : Boolean
+Produces Signed_32 or Net_Error
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Socket_Set_Nonblocking(This.Fd, Nonblocking) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Nonblocking
+
+Block Set_No_Delay Takes
+    This   : Tcp_Stream
+    Enable : Boolean
+Produces Signed_32 or Net_Error
+Declares
+    Flag : Signed_32 = 0
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Enable
+        Flag = 1
+    End If
+    If loom_sock_set_nodelay(This.Fd, Flag) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_No_Delay
+
+Block Set_Keep_Alive Takes
+    This   : Tcp_Stream
+    Enable : Boolean
+Produces Signed_32 or Net_Error
+Declares
+    Flag : Signed_32 = 0
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Enable
+        Flag = 1
+    End If
+    If loom_sock_set_keepalive(This.Fd, Flag) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Keep_Alive
+
+Block Peer_Addr Takes
+    This : Tcp_Stream
+Produces String
+Implements
+    If Not This.Is_Open
+        Give ""
+    End If
+    Give loom_sock_peer_addr(This.Fd)
+End Peer_Addr
+
+Block Local_Addr Takes
+    This : Tcp_Stream
+Produces String
+Implements
+    If Not This.Is_Open
+        Give ""
+    End If
+    Give loom_sock_local_addr(This.Fd)
+End Local_Addr
+
+Block Raw_Fd Takes
+    This : Tcp_Stream
+Produces Signed_32
+Implements
+    If Not This.Is_Open
+        Give -1
+    End If
+    Give This.Fd
+End Raw_Fd
+
+Block Close Takes
+    Mut This : Tcp_Stream
+Implements
+    If This.Is_Open And This.Fd >= 0
+        _ = Tcp_Close(This.Fd)
+        This.Is_Open = False
+        This.Fd = -1
+    End If
+End Close
+
+Tagged Record Tcp_Listener
+    Fd      : Signed_32
+    Is_Open : Boolean
+Drop
+    If Is_Open And Fd >= 0
+        _ = Tcp_Close(Fd)
+        Is_Open = False
+        Fd = -1
+    End If
+End Tcp_Listener
+
+Block Bind Takes
+    Mut This : Tcp_Listener
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Tcp_Listen(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Bind
+
+Block Accept Takes
+    This : Tcp_Listener
+Produces Tcp_Stream or Net_Error
+Declares
+    Client_Fd : Signed_32
+    Stream    : Tcp_Stream
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Client_Fd = Tcp_Accept(This.Fd)
+    If Client_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    Stream.Fd = Client_Fd
+    Stream.Is_Open = True
+    Give Stream
+End Accept
+
+Block Set_Reuse_Addr Takes
+    This   : Tcp_Listener
+    Enable : Boolean
+Produces Signed_32 or Net_Error
+Declares
+    Flag : Signed_32 = 0
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Enable
+        Flag = 1
+    End If
+    If loom_sock_set_reuseaddr(This.Fd, Flag) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Reuse_Addr
+
+Block Set_Nonblocking Takes
+    This        : Tcp_Listener
+    Nonblocking : Boolean
+Produces Signed_32 or Net_Error
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Socket_Set_Nonblocking(This.Fd, Nonblocking) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Nonblocking
+
+Block Local_Addr Takes
+    This : Tcp_Listener
+Produces String
+Implements
+    If Not This.Is_Open
+        Give ""
+    End If
+    Give loom_sock_local_addr(This.Fd)
+End Local_Addr
+
+Block Raw_Fd Takes
+    This : Tcp_Listener
+Produces Signed_32
+Implements
+    If Not This.Is_Open
+        Give -1
+    End If
+    Give This.Fd
+End Raw_Fd
+
+Block Close Takes
+    Mut This : Tcp_Listener
+Implements
+    If This.Is_Open And This.Fd >= 0
+        _ = Tcp_Close(This.Fd)
+        This.Is_Open = False
+        This.Fd = -1
+    End If
+End Close
+
+Tagged Record Udp_Socket
+    Fd      : Signed_32
+    Is_Open : Boolean
+Drop
+    If Is_Open And Fd >= 0
+        _ = Udp_Close(Fd)
+        Is_Open = False
+        Fd = -1
+    End If
+End Udp_Socket
+
+Block Bind Takes
+    Mut This : Udp_Socket
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Udp_Bind(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Bind
+
+Block Connect Takes
+    Mut This : Udp_Socket
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Udp_Connect(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Connect
+
+Block Send Takes
+    This : Udp_Socket
+    Data : Text
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Udp_Send(This.Fd, Data)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send
+
+Block Send_Slice Takes
+    This : Udp_Socket
+    Buf  : Unsigned_8 Slice
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Udp_Send_Slice(This.Fd, Buf)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_Slice
+
+Block Send_To Takes
+    This : Udp_Socket
+    Host : String
+    Port : Unsigned_16
+    Data : Text
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Udp_Send_To(This.Fd, Host, Port, Data)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_To
+
+Block Send_To_Slice Takes
+    This : Udp_Socket
+    Host : String
+    Port : Unsigned_16
+    Buf  : Unsigned_8 Slice
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Udp_Send_To_Slice(This.Fd, Host, Port, Buf)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_To_Slice
+
+Block Receive_From Takes
+    This      : Udp_Socket
+    Max_Bytes : Unsigned_64
+Produces Text or Net_Error
+Declares
+    Buf : Text
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Buf = Udp_Receive_From(This.Fd, Max_Bytes)
+    Give Buf
+End Receive_From
+
+Block Set_Broadcast Takes
+    This   : Udp_Socket
+    Enable : Boolean
+Produces Signed_32 or Net_Error
+Declares
+    Flag : Signed_32 = 0
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Enable
+        Flag = 1
+    End If
+    If loom_sock_set_broadcast(This.Fd, Flag) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Broadcast
+
+Block Set_Timeout Takes
+    This       : Udp_Socket
+    Timeout_Ms : Signed_32
+Produces Signed_32 or Net_Error
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Socket_Set_Timeout(This.Fd, Timeout_Ms) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Timeout
+
+Block Set_Nonblocking Takes
+    This        : Udp_Socket
+    Nonblocking : Boolean
+Produces Signed_32 or Net_Error
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Socket_Set_Nonblocking(This.Fd, Nonblocking) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Nonblocking
+
+Block Local_Addr Takes
+    This : Udp_Socket
+Produces String
+Implements
+    If Not This.Is_Open
+        Give ""
+    End If
+    Give loom_sock_local_addr(This.Fd)
+End Local_Addr
+
+Block Raw_Fd Takes
+    This : Udp_Socket
+Produces Signed_32
+Implements
+    If Not This.Is_Open
+        Give -1
+    End If
+    Give This.Fd
+End Raw_Fd
+
+Block Close Takes
+    Mut This : Udp_Socket
+Implements
+    If This.Is_Open And This.Fd >= 0
+        _ = Udp_Close(This.Fd)
+        This.Is_Open = False
+        This.Fd = -1
+    End If
+End Close
+
+Tagged Record Tls_Stream
+    Fd      : Signed_32
+    Handle  : Signed_64
+    Is_Open : Boolean
+Drop
+    If Is_Open
+        If Handle > 0
+            _ = Tls_Close(Handle)
+            Handle = 0
+        End If
+        If Fd >= 0
+            _ = Tcp_Close(Fd)
+            Fd = -1
+        End If
+        Is_Open = False
+    End If
+End Tls_Stream
+
+Block Connect Takes
+    Mut This : Tls_Stream
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+    Ctx    : Signed_64
+    Rc     : Signed_32
+Implements
+    New_Fd = Tcp_Connect(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    Ctx = Tls_Client_New(Host, "")
+    If Ctx <= 0
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    Rc = Tls_Connect(Ctx, New_Fd)
+    If Rc < 0
+        _ = Tls_Close(Ctx)
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    This.Fd = New_Fd
+    This.Handle = Ctx
+    This.Is_Open = True
+    Give 0
+End Connect
+
+Block Connect_With_ALPN Takes
+    Mut This : Tls_Stream
+    Host     : String
+    Port     : Unsigned_16
+    Alpn     : String
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+    Ctx    : Signed_64
+    Rc     : Signed_32
+Implements
+    New_Fd = Tcp_Connect(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    Ctx = Tls_Client_New(Host, "")
+    If Ctx <= 0
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    _ = Tls_Set_Alpn(Ctx, Alpn)
+    Rc = Tls_Connect(Ctx, New_Fd)
+    If Rc < 0
+        _ = Tls_Close(Ctx)
+        _ = Tcp_Close(New_Fd)
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    This.Fd = New_Fd
+    This.Handle = Ctx
+    This.Is_Open = True
+    Give 0
+End Connect_With_ALPN
+
+Block Send Takes
+    This : Tls_Stream
+    Data : Text
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Tls_Send(This.Handle, Data)
+    If N < 0
+        Give Net_Error.Err_Io
+    End If
+    Give N
+End Send
+
+Block Send_Slice Takes
+    This : Tls_Stream
+    Buf  : Unsigned_8 Slice
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Tls_Send_Slice(This.Handle, Buf)
+    If N < 0
+        Give Net_Error.Err_Io
+    End If
+    Give N
+End Send_Slice
+
+Block Receive Takes
+    This      : Tls_Stream
+    Max_Bytes : Unsigned_64
+Produces Text or Net_Error
+Declares
+    Buf : Text
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Buf = Tls_Receive(This.Handle, Max_Bytes)
+    Give Buf
+End Receive
+
+Block Get_Alpn Takes
+    This : Tls_Stream
+Produces Text
+Declares
+    Empty : Text
+Implements
+    If Not This.Is_Open
+        Give Empty
+    End If
+    Give Tls_Get_Alpn(This.Handle)
+End Get_Alpn
+
+Block Close Takes
+    Mut This : Tls_Stream
+Implements
+    If This.Is_Open
+        If This.Handle > 0
+            _ = Tls_Close(This.Handle)
+            This.Handle = 0
+        End If
+        If This.Fd >= 0
+            _ = Tcp_Close(This.Fd)
+            This.Fd = -1
+        End If
+        This.Is_Open = False
+    End If
+End Close
+
+Tagged Record Poller
+    Ptr     : No_Type Pointer
+    Is_Init : Boolean
+Drop
+    If Is_Init And Ptr != Null
+        loom_sock_poller_free(Ptr)
+        Ptr = Null
+        Is_Init = False
+    End If
+End Poller
+
+Block Init Takes
+    Mut This : Poller
+Implements
+    If Not This.Is_Init
+        This.Ptr = loom_sock_poller_new()
+        This.Is_Init = This.Ptr != Null
+    End If
+End Init
+
+Block Add Takes
+    This       : Poller
+    Fd         : Signed_32
+    Want_Read  : Boolean
+    Want_Write : Boolean
+Produces Signed_32
+Declares
+    R : Signed_32 = 0
+    W : Signed_32 = 0
+Implements
+    If Not This.Is_Init
+        Give -1
+    End If
+    If Want_Read
+        R = 1
+    End If
+    If Want_Write
+        W = 1
+    End If
+    Give loom_sock_poller_add(This.Ptr, Fd, R, W)
+End Add
+
+Block Remove Takes
+    This : Poller
+    Fd   : Signed_32
+Produces Signed_32
+Implements
+    If Not This.Is_Init
+        Give -1
+    End If
+    Give loom_sock_poller_remove(This.Ptr, Fd)
+End Remove
+
+Block Wait_MS Takes
+    This       : Poller
+    Timeout_Ms : Signed_32
+Produces Signed_32 or Net_Error
+Declares
+    Count : Signed_32
+Implements
+    If Not This.Is_Init
+        Give Net_Error.Err_Invalid_Fd
+    End If
+    Count = loom_sock_poller_wait(This.Ptr, Timeout_Ms)
+    If Count < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give Count
+End Wait_MS
+
+Block Ready_Fd Takes
+    This : Poller
+    Idx  : Unsigned_32
+Produces Signed_32
+Implements
+    If Not This.Is_Init
+        Give -1
+    End If
+    Give loom_sock_poller_get_fd(This.Ptr, Idx as Signed_32)
+End Ready_Fd
+
+Block Ready_Events Takes
+    This : Poller
+    Idx  : Unsigned_32
+Produces Unsigned_32
+Implements
+    If Not This.Is_Init
+        Give 0
+    End If
+    Give loom_sock_poller_get_events(This.Ptr, Idx as Signed_32)
+End Ready_Events
+
+Block Deinit Takes
+    Mut This : Poller
+Implements
+    If This.Is_Init And This.Ptr != Null
+        loom_sock_poller_free(This.Ptr)
+        This.Ptr = Null
+        This.Is_Init = False
+    End If
+End Deinit
+
+Block Connect_V6 Takes
+    Mut This : Tcp_Stream
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Tcp_Connect_V6(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Connect_V6
+
+Block Send_Vectored Takes
+    This : Tcp_Stream
+    Part1 : Unsigned_8 Slice
+    Part2 : Unsigned_8 Slice
+Produces Signed_64 or Net_Error
+Declares
+    N  : Signed_64
+    P1 : Unsigned_8 Pointer = Null
+    P2 : Unsigned_8 Pointer = Null
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Part1.Length > 0
+        P1 = Address(Part1[1])
+    End If
+    If Part2.Length > 0
+        P2 = Address(Part2[1])
+    End If
+    N = loom_sock_send_vectored(This.Fd, P1, Part1.Length as Signed_64, P2, Part2.Length as Signed_64)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_Vectored
+
+Block Send_File Takes
+    This    : Tcp_Stream
+    File_Fd : Signed_32
+    Offset  : Signed_64
+    Count   : Signed_64
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = loom_sock_sendfile(This.Fd, File_Fd, Offset, Count)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send_File
+
+Block Bind_V6 Takes
+    Mut This : Tcp_Listener
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Tcp_Listen_V6(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Bind_V6
+
+Block Set_Dual_Stack Takes
+    This   : Tcp_Listener
+    Enable : Boolean
+Produces Signed_32 or Net_Error
+Declares
+    Flag : Signed_32 = 0
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Enable
+        Flag = 1
+    End If
+    If loom_sock_set_dual_stack(This.Fd, Flag) < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give 0
+End Set_Dual_Stack
+
+Block Bind_V6 Takes
+    Mut This : Udp_Socket
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Udp_Bind_V6(Host, Port)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Bind_V6
+
+Block Receive_From_Peer Takes
+    This      : Udp_Socket
+    Max_Bytes : Unsigned_64
+Produces (Text, String, Unsigned_16) or Net_Error
+Declares
+    Buf  : Unsigned_8 Array[4096]
+    Cap  : Unsigned_64 = 4096
+    N    : Signed_64
+    Txt  : Text
+    I    : Unsigned_64 = 1
+    Ip   : String
+    Port : Unsigned_16
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    If Max_Bytes < Cap
+        Cap = Max_Bytes
+    End If
+    N = loom_sock_udp_recv_peer(This.Fd, Address(Buf[1]), Cap as Signed_64)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Loop while I <= (N as Unsigned_64)
+        Txt += (Buf[I] as Character)
+        I = I + 1
+    End Loop
+    Ip = loom_sock_udp_last_ip()
+    Port = loom_sock_udp_last_port() as Unsigned_16
+    Give (Move Txt, Ip, Port)
+End Receive_From_Peer
+
+Tagged Record Tls_Listener
+    Fd      : Signed_32
+    Ctx     : Signed_64
+    Is_Open : Boolean
+Drop
+    If Is_Open
+        If Ctx > 0
+            loom_sock_tls_server_free(Ctx)
+            Ctx = 0
+        End If
+        If Fd >= 0
+            _ = Tcp_Close(Fd)
+            Fd = -1
+        End If
+        Is_Open = False
+    End If
+End Tls_Listener
+
+Block Bind Takes
+    Mut This  : Tls_Listener
+    Host      : String
+    Port      : Unsigned_16
+    Cert_Path : String
+    Key_Path  : String
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+    New_Ctx : Signed_64
+Implements
+    New_Ctx = loom_sock_tls_server_new(Cert_Path, Key_Path, "", 0)
+    If New_Ctx <= 0
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    New_Fd = Tcp_Listen(Host, Port)
+    If New_Fd < 0
+        loom_sock_tls_server_free(New_Ctx)
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Ctx = New_Ctx
+    This.Is_Open = True
+    Give 0
+End Bind
+
+Block Bind_MTLS Takes
+    Mut This  : Tls_Listener
+    Host      : String
+    Port      : Unsigned_16
+    Cert_Path : String
+    Key_Path  : String
+    Ca_Path   : String
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+    New_Ctx : Signed_64
+Implements
+    New_Ctx = loom_sock_tls_server_new(Cert_Path, Key_Path, Ca_Path, 1)
+    If New_Ctx <= 0
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    New_Fd = Tcp_Listen(Host, Port)
+    If New_Fd < 0
+        loom_sock_tls_server_free(New_Ctx)
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Ctx = New_Ctx
+    This.Is_Open = True
+    Give 0
+End Bind_MTLS
+
+Block Accept Takes
+    This : Tls_Listener
+Produces Tls_Stream or Net_Error
+Declares
+    Client_Fd : Signed_32
+    Ssl_H     : Signed_64
+    Stream    : Tls_Stream
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Client_Fd = Tcp_Accept(This.Fd)
+    If Client_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    Ssl_H = loom_sock_tls_accept(This.Ctx, Client_Fd)
+    If Ssl_H <= 0
+        _ = Tcp_Close(Client_Fd)
+        Give Net_Error.Err_Tls_Handshake
+    End If
+    Stream.Fd = Client_Fd
+    Stream.Handle = Ssl_H
+    Stream.Is_Open = True
+    Give Stream
+End Accept
+
+Block Close Takes
+    Mut This : Tls_Listener
+Implements
+    If This.Is_Open
+        If This.Ctx > 0
+            loom_sock_tls_server_free(This.Ctx)
+            This.Ctx = 0
+        End If
+        If This.Fd >= 0
+            _ = Tcp_Close(This.Fd)
+            This.Fd = -1
+        End If
+        This.Is_Open = False
+    End If
+End Close
+
+Tagged Record Unix_Stream
+    Fd      : Signed_32
+    Is_Open : Boolean
+Drop
+    If Is_Open And Fd >= 0
+        _ = Tcp_Close(Fd)
+        Is_Open = False
+        Fd = -1
+    End If
+End Unix_Stream
+
+Block Connect Takes
+    Mut This : Unix_Stream
+    Path     : String
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = loom_sock_unix_connect(Path)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Connect
+
+Block Send Takes
+    This : Unix_Stream
+    Data : Text
+Produces Signed_64 or Net_Error
+Declares
+    N : Signed_64
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    N = Tcp_Send(This.Fd, Data)
+    If N < 0
+        Give Map_Last_Net_Error()
+    End If
+    Give N
+End Send
+
+Block Receive Takes
+    This      : Unix_Stream
+    Max_Bytes : Unsigned_64
+Produces Text or Net_Error
+Declares
+    Buf : Text
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Buf = Tcp_Receive(This.Fd, Max_Bytes)
+    Give Buf
+End Receive
+
+Block Close Takes
+    Mut This : Unix_Stream
+Implements
+    If This.Is_Open And This.Fd >= 0
+        _ = Tcp_Close(This.Fd)
+        This.Is_Open = False
+        This.Fd = -1
+    End If
+End Close
+
+Tagged Record Unix_Listener
+    Fd      : Signed_32
+    Path    : String
+    Is_Open : Boolean
+Drop
+    If Is_Open
+        If Fd >= 0
+            _ = Tcp_Close(Fd)
+            Fd = -1
+        End If
+        If Path != ""
+            loom_sock_unlink(Path)
+        End If
+        Is_Open = False
+    End If
+End Unix_Listener
+
+Block Bind Takes
+    Mut This : Unix_Listener
+    Path     : String
+    Backlog  : Signed_32
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = loom_sock_unix_listen(Path, Backlog)
+    If New_Fd < 0
+        Give Map_Last_Net_Error()
+    End If
+    This.Fd = New_Fd
+    This.Path = Path
+    This.Is_Open = True
+    Give 0
+End Bind
+
+Block Accept Takes
+    This : Unix_Listener
+Produces Unix_Stream or Net_Error
+Declares
+    Cfd    : Signed_32
+    Stream : Unix_Stream
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Cfd = loom_sock_unix_accept(This.Fd)
+    If Cfd < 0
+        Give Map_Last_Net_Error()
+    End If
+    Stream.Fd = Cfd
+    Stream.Is_Open = True
+    Give Stream
+End Accept
+
+Block Close Takes
+    Mut This : Unix_Listener
+Implements
+    If This.Is_Open
+        If This.Fd >= 0
+            _ = Tcp_Close(This.Fd)
+            This.Fd = -1
+        End If
+        If This.Path != ""
+            loom_sock_unlink(This.Path)
+        End If
+        This.Is_Open = False
+    End If
+End Close
+

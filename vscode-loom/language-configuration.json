@@ -62,12 +62,12 @@
     }
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:Block\\b.*|Record\\b.*|Enum\\b.*|Extern\\s+Block\\b.*|Takes\\s*$|Declares\\s*$|Implements\\s*$|Produces\\s*$|If\\b.*|Else\\b.*|Loop\\b.*|Match\\b.*|When\\b.*:\\s*$|Default:\\s*$|Else:\\s*$|Ensure(?:\\s*\\{)?)(?:\\s*(?:#|//).*)?$",
-    "decreaseIndentPattern": "^\\s*(?:End\\b.*|Else\\b.*|When\\b.*:\\s*$|Default:\\s*$|Else:\\s*|Declares\\s*$|Implements\\s*$|Produces\\s*$)(?:\\s*(?:#|//).*)?$"
+    "increaseIndentPattern": "^\\s*(?:[Bb]lock\\b.*|(?:[Tt]agged\\s+|[Pp]acked\\s+)?[Rr]ecord\\b.*|[Ee]num\\b.*|[Ee]xtern\\s+[Bb]lock\\b.*|[Tt]akes\\s*$|[Dd]eclares\\s*$|[Ii]mplements\\s*$|[Pp]roduces\\s*$|[Ii]f\\b.*|[Ee]lse\\b.*|[Ll]oop\\b.*|[Mm]atch\\b.*|[Ww]hen\\b.*:\\s*$|[Dd]efault:\\s*$|[Ee]lse:\\s*$|[Ee]nsure(?:\\s*\\{)?)(?:\\s*(?:#|//).*)?$",
+    "decreaseIndentPattern": "^\\s*(?:[Ee]nd\\b.*|[Ee]lse\\b.*|[Ww]hen\\b.*:\\s*$|[Dd]efault:\\s*$|[Ee]lse:\\s*|[Dd]eclares\\s*$|[Ii]mplements\\s*$|[Pp]roduces\\s*$)(?:\\s*(?:#|//).*)?$"
   },
   "onEnterRules": [
     {
-      "beforeText": "^\\s*(?:Block\\b.*|Record\\b.*|Enum\\b.*|Extern\\s+Block\\b.*|Takes\\s*$|Declares\\s*$|Implements\\s*$|Produces\\s*$|If\\b.*|Else\\b.*|Loop\\b.*|Match\\b.*|When\\b.*:\\s*$|Default:\\s*$|Else:\\s*$|Ensure(?:\\s*\\{)?)(?:\\s*(?:#|//).*)?$",
+      "beforeText": "^\\s*(?:[Bb]lock\\b.*|(?:[Tt]agged\\s+|[Pp]acked\\s+)?[Rr]ecord\\b.*|[Ee]num\\b.*|[Ee]xtern\\s+[Bb]lock\\b.*|[Tt]akes\\s*$|[Dd]eclares\\s*$|[Ii]mplements\\s*$|[Pp]roduces\\s*$|[Ii]f\\b.*|[Ee]lse\\b.*|[Ll]oop\\b.*|[Mm]atch\\b.*|[Ww]hen\\b.*:\\s*$|[Dd]efault:\\s*$|[Ee]lse:\\s*$|[Ee]nsure(?:\\s*\\{)?)(?:\\s*(?:#|//).*)?$",
       "action": {
         "indent": "indent"
       }
@@ -82,7 +82,7 @@
   "folding": {
     "offSide": false,
     "markers": {
-      "start": "^\\s*(?:Block|Record|Enum|If|Loop|Match|Extern\\s+Block|#region)\\b",
+      "start": "^\\s*(?:Block|(?:Tagged\\s+|Packed\\s+)?Record|Enum|If|Loop|Match|Extern\\s+Block|#region)\\b",
       "end": "^\\s*(?:End|#endregion)\\b"
     }
   }

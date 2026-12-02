@@ -1,0 +1,232 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Loom-LASM Tutorials · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter tutorials…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html">Getting started</a><a href="learn.html">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html" class="on">Loom-LASM Tutorials</a><a class="sub" href="#intro">1 · First LASM Block</a><a class="sub" href="#inline">2 · Inline LASM in .loom</a><a class="sub" href="#safety">3 · Preserve &amp; Budgets</a><a class="sub" href="#bitfields">4 · Bitfields &amp; MMIO</a><a class="sub" href="#multiarch">5 · Multi-Arch &amp; ABI</a><a class="sub" href="#atomics">6 · Barriers &amp; Atomics</a><a class="sub" href="#simd">7 · Float, SIMD &amp; Intrinsics</a><a class="sub" href="#crypto">8 · Constant_Time Crypto</a><a class="sub" href="#osboot">9 · OS Boot &amp; Vector_Table</a><a class="sub" href="#cli">10 · CLI &amp; Diagnostics</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler &amp; targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article>
+<h1>Loom-LASM Tutorials</h1>
+<p class="lead">Loom-LASM is a modern, strongly typed, LLVM-backed assembly replacement. Write readable low-level code with compile-time register safety, typed hardware bitfields, SIMD intrinsics, constant-time crypto checks, and bare-metal OS primitives.</p>
+
+<h2 id="intro">1 · Your First LASM Block</h2>
+<p>In Loom-LASM, a function is a <code>Block</code>. You declare which CPU registers you use under <code>Register</code> (or <code>Registers</code>) — either with a readable alias (<code>X0 as A : Signed_64</code>) or directly by register name (<code>X5 : Signed_64</code>). Use <code>Give &lt;value&gt;</code> to return a value; void blocks omit <code>Give</code> and end at <code>End &lt;Name&gt;</code>.</p>
+<pre><code class="l"># Standalone .lasm file (e.g. src/math_ops.lasm)
+Block Add_And_Double
+Register
+    X0 as A : Signed_64
+    X1 as B : Signed_64
+    X5 : Signed_64
+Implements
+    X5 = A + B
+    X5 = X5 * 2
+    Give X5
+End Add_And_Double</code></pre>
+<p>Compile it to an object file or inspect the generated native assembly:</p>
+<pre><code class="l">loom-lasm src/math_ops.lasm -S math_ops.s
+loom-lasm src/math_ops.lasm -o math_ops.o</code></pre>
+
+<h2 id="inline">2 · Inline <code>LASM Block</code> Inside <code>.loom</code> Files</h2>
+<p>You don't even need a separate <code>.lasm</code> file. You can write <code>LASM Block</code> directly inside any <code>.loom</code> file using familiar <code>Takes</code>, <code>Produces</code>, and <code>Declares</code> sections. Loom automatically maps <code>Takes</code> parameters to the target's ABI argument registers (<code>X0..X7</code> on ARM64, <code>R0..R3</code> on RP2040, <code>RDI..R9</code> on x86_64, <code>A0..A7</code> on RISC-V) and assigns <code>Declares</code> to unused scratch registers.</p>
+<p>You can also use <code>OffsetOf(Record.Field)</code> and <code>SizeOf(Record)</code> inside <code>Implements</code> so struct offsets are always exact at compile time. If a declared <code>Register</code> doesn't match the target platform (e.g. <code>X5</code> when building for <code>rp2040</code>), Loom emits warning <code>LASM008</code> and converts it to <code>R5</code> (or fails with a compile error if no equivalent exists, such as <code>V0</code> SIMD on Cortex-M0+).</p>
+<pre><code class="l">Module Main
+
+Record TrapFrame
+    pc : Unsigned_64
+    sp : Unsigned_64
+    flags : Unsigned_32
+End TrapFrame
+
+LASM Block Add_With_Offset
+Takes
+    A : Signed_64
+    B : Signed_64
+Produces Signed_64
+Declares
+    Tmp : Signed_64
+Register
+    X5 : Signed_64
+Implements
+    Tmp = OffsetOf(TrapFrame.sp) + SizeOf(TrapFrame)
+    X5 = A + B + Tmp
+    Give X5
+End Add_With_Offset
+
+Block Main
+Declares
+    Res : Signed_64
+Implements
+    Res = Add_With_Offset(10, 20)
+    Print("Result = &lt;Res&gt;")
+End Main</code></pre>
+
+<h2 id="safety">3 · Register Liveness, <code>Preserve</code> Frames &amp; Budgets</h2>
+<p>Traditional assemblers silently let you read uninitialized registers, clobber callee-saved registers, or spill to the stack. Loom-LASM catches these at compile time:</p>
+<ul>
+<li><code>Preserve</code> — lists callee-saved registers to automatically save on entry and restore on every exit path (suppressing <code>LASM001</code>).</li>
+<li><code>No_Spill</code> — fails compilation (<code>LASM006</code>) if any register spills to the stack.</li>
+<li><code>Max_Instructions N</code> — fails compilation (<code>LASM007</code>) if the emitted machine code exceeds <code>N</code> instructions.</li>
+<li><code>Scratch</code> — marks a register as uninitialized local workspace so reading it before writing triggers <code>LASM003</code>.</li>
+</ul>
+<pre><code class="l">Block Fast_Accumulate
+Preserve
+    X19
+    X20
+No_Spill
+Max_Instructions 16
+Registers
+    X0 as Count : Unsigned_64
+    X19 as Acc  : Scratch Unsigned_64
+Implements
+    Acc = 0
+    Loop Count &gt; 0
+        Acc += Count
+        Count -= 1
+    End Loop
+    Give Acc
+End Fast_Accumulate</code></pre>
+
+<h2 id="bitfields">4 · Typed Hardware <code>Bitfield</code>s &amp; <code>Volatile MMIO</code></h2>
+<p>Declare named bit ranges once with <code>Bitfield</code> (compile-time checked for overlaps and constant overflow). Use them either directly on a register (<code>Flags.Mode = 3</code> &rarr; <code>ubfx</code>/<code>bfi</code>) or with <code>Volatile MMIO</code> for automatic volatile read-modify-write at a peripheral address.</p>
+<pre><code class="l">Bitfield UART_CR_Layout
+    Enable : [0]
+    Tx_En  : [8]
+    Baud   : [16..27]
+End Bitfield
+
+Block Init_Uart
+Registers
+    X0 as UART_CR : Volatile MMIO UART_CR_Layout
+    X1 as Flags   : UART_CR_Layout
+Implements
+    UART_CR.Tx_En = 1       # Volatile LDR -&gt; ORR #0x100 -&gt; Volatile STR at [X0]
+    Flags.Enable  = 1       # In-register bitfield update on X1
+    Flags.Baud    = 115
+End Init_Uart</code></pre>
+
+<h2 id="multiarch">5 · Multi-Architecture, ABIs, <code>Extern</code>, <code>Call</code> &amp; <code>Tail_Call</code></h2>
+<p>Target <code>ARM64</code>, <code>Thumb</code> / <code>Cortex_M0Plus</code> / <code>RP2040</code>, <code>ARM</code>, <code>x86_64</code>, <code>x86_32</code>, <code>x86_16</code>, or <code>RISCV64</code>, and specify <code>ABI C</code>, <code>ABI SysV</code>, <code>ABI Interrupt</code>, or <code>Naked</code>.</p>
+<pre><code class="l">Extern Log_Value(Unsigned_64) Produces Unsigned_64
+
+Block Jump_To_Helper Architecture x86_64 ABI SysV
+Registers
+    RDI as Val : Unsigned_64
+Implements
+    Tail_Call Log_Value(Val)
+End Jump_To_Helper</code></pre>
+
+<h2 id="atomics">6 · Memory Barriers, Atomics, CPU Hints &amp; System Registers</h2>
+<table>
+<tr><th>Category</th><th>Functions / Statements</th></tr>
+<tr><td>Barriers</td><td><code>Barrier_DMB</code>, <code>Barrier_DSB</code>, <code>Barrier_ISB</code> (ARM64); <code>MFence</code>, <code>LFence</code>, <code>SFence</code> (x86)</td></tr>
+<tr><td>Atomics</td><td><code>Load_Acquire([addr])</code>, <code>Store_Release([addr]) = val</code>, <code>Cas(addr, expected, desired)</code>, <code>Atomic_Add(addr, delta)</code></td></tr>
+<tr><td>CPU Hints</td><td><code>Nop</code>, <code>Wfi</code>, <code>Wfe</code>, <code>Sev</code>, <code>Yield</code>, <code>Halt</code></td></tr>
+<tr><td>SysRegs &amp; Traps</td><td><code>Read_SysReg(name)</code>, <code>Write_SysReg(name, val)</code>, <code>Syscall(num, ...)</code></td></tr>
+</table>
+<pre><code class="l">Block Spin_Lock
+Registers
+    X0 as Lock_Ptr : Pointer
+    X1 as Old      : Scratch Unsigned_64
+Implements
+    Loop
+        Old = Cas(Lock_Ptr, 0, 1)
+        If Old == 0
+            Barrier_DMB
+            Return
+        End If
+        Yield
+    End Loop
+End Spin_Lock</code></pre>
+
+<h2 id="simd">7 · Floating-Point, SIMD Vectors &amp; Hardware Intrinsics</h2>
+<p>Types: <code>Float_32</code>, <code>Float_64</code>, <code>Float_32x4</code>, <code>Float_64x2</code>, <code>Unsigned_8x16</code>, <code>Unsigned_32x4</code>, <code>Unsigned_64x2</code>, <code>Signed_32x4</code>.</p>
+<p>Intrinsics: <code>Fma(a, b, c)</code>, <code>Count_Leading_Zeros(x)</code>, <code>Pop_Count(x)</code>, <code>Byte_Swap(x)</code>, <code>Rotate_Right(x, n)</code>, <code>Crc32(crc, val)</code>, <code>Select(cond, a, b)</code>.</p>
+<pre><code class="l">Block Simd_Fma Architecture ARM64
+Registers
+    V0 as A : Float_32x4
+    V1 as B : Float_32x4
+    V2 as C : Float_32x4
+    V3 as Out : Scratch Float_32x4
+Implements
+    Out = Fma(A, B, C)      # Emits fmla.4s
+    Give Out
+End Simd_Fma
+
+Block Bit_Ops Architecture ARM64
+Registers
+    W0 as X : Unsigned_32
+    W1 as Y : Unsigned_32
+    W2 as R : Scratch Unsigned_32
+Implements
+    R = Count_Leading_Zeros(X) + Pop_Count(X) + Byte_Swap(X) + Rotate_Right(X, 7) + Crc32(Y, X)
+    Give R
+End Bit_Ops</code></pre>
+
+<h2 id="crypto">8 · Crypto <code>Constant_Time</code> Side-Channel Verification</h2>
+<p>Mark a block <code>Constant_Time</code> and secret inputs <code>Secret</code>. The analyzer tracks taint through every expression and rejects secret-dependent branches (<code>If</code>/<code>Loop</code>), secret-indexed memory loads/stores, and variable-time division (<code>/</code>, <code>%</code>) with <code>LASM005</code>. Use branchless <code>Select(cond, a, b)</code> (lowers to <code>csel</code>/<code>cmov</code>) instead.</p>
+<pre><code class="l">Block Ct_Select Constant_Time No_Spill
+Registers
+    X0 as Key  : Secret Unsigned_64
+    X1 as Mask : Unsigned_64
+    X2 as Alt  : Unsigned_64
+Implements
+    Key = Select(Mask, Key, Alt)    # Branchless csel / cmov
+    Give Key
+End Ct_Select</code></pre>
+
+<h2 id="osboot">9 · OS Boot, <code>Pinned</code> Registers, <code>Vector_Table</code>, <code>Repeat</code> &amp; Privileged ISA</h2>
+<ul>
+<li><strong>Sections &amp; Linker Symbols</strong>: <code>Section ".text.boot"</code>, <code>Align 4096</code>, <code>Constant</code>/<code>Data</code>/<code>Bss</code> with <code>Export</code>, and <code>Extern Symbol _stack_top</code> for <code>Address(_stack_top)</code>.</li>
+<li><strong><code>Pinned</code> Physical Registers</strong>: Reads/writes the exact CPU register (e.g., <code>SP</code>, <code>X19</code>) rather than an LLVM virtual register.</li>
+<li><strong><code>Vector_Table</code> &amp; <code>Repeat</code></strong>: Fixed-stride interrupt/exception tables (e.g., 128-byte ARM64 <code>VBAR_EL1</code> entries) and compile-time unrolling.</li>
+<li><strong>Privileged ISA &amp; Port I/O</strong>: <code>Eret</code>, <code>Svc(imm)</code>, <code>Tlb_Invalidate</code>, <code>Cache_Clean(addr)</code> (ARM64); <code>Iretq</code>, <code>Cli</code>, <code>Sti</code>, <code>Lgdt(addr)</code>, <code>Lidt(addr)</code>, <code>Ltr(sel)</code>, <code>Invlpg(addr)</code>, <code>Read_Msr(msr)</code>, <code>Write_Msr(msr, val)</code>, <code>Port_In_8/16/32</code>, <code>Port_Out_8/16/32</code> (x86); <code>Mret</code>, <code>Sret</code>, <code>Sfence_Vma</code> (RISC-V); and <code>Raw "..."</code> escape hatch.</li>
+</ul>
+<pre><code class="l">Extern Symbol _stack_top
+Extern kmain()
+Extern sync_handler()
+Extern default_irq()
+
+Vector_Table el1_vectors Architecture ARM64 Stride 128 Align 2048 Section ".vectors"
+    Entry sync_handler
+    Repeat 15
+        Entry default_irq
+    End Repeat
+End Vector_Table
+
+Block _start Naked Section ".text.boot" Align 4096
+Registers
+    SP as Stack : Pinned Pointer
+Implements
+    Stack = Address(_stack_top)
+    Tail_Call kmain()
+End _start
+
+Block Exception_Exit Architecture ARM64
+Registers
+    X0 as Page_Addr : Pointer
+Implements
+    Tlb_Invalidate
+    Cache_Clean(Page_Addr)
+    Eret
+End Exception_Exit</code></pre>
+
+<h2 id="cli">10 · CLI Flags &amp; Diagnostic Codes</h2>
+<table>
+<tr><th>Flag / Code</th><th>Purpose</th></tr>
+<tr><td><code>-S</code> / <code>--emit-asm &lt;file&gt;</code></td><td>Emit target native assembly (<code>.s</code>).</td></tr>
+<tr><td><code>-o &lt;file&gt;</code> / <code>--object</code></td><td>Emit native object file (<code>.o</code>).</td></tr>
+<tr><td><code>-g</code> / <code>--opt-report</code></td><td>Emit DWARF debug info / print register &amp; IR optimization report.</td></tr>
+<tr><td><code>--emit-loom &lt;file.loom&gt;</code></td><td>Auto-generate Loom <code>Extern Block</code> bindings from <code>.lasm</code>.</td></tr>
+<tr><td><code>--diagnostic-format=json</code></td><td>Emit structured JSON diagnostics for IDEs and <code>loom check</code>.</td></tr>
+<tr><td><code>--target &lt;triple&gt; --cpu &lt;name&gt;</code></td><td>Override target triple and CPU features (e.g., <code>--cpu apple-m1</code>).</td></tr>
+<tr><td><code>LASM001</code> – <code>LASM004</code></td><td>Callee-saved clobber, Call-clobber, uninitialized read, Interrupt/Naked contract error.</td></tr>
+<tr><td><code>LASM005</code> – <code>LASM008</code></td><td><code>Constant_Time</code> leak, <code>No_Spill</code> violation, <code>Max_Instructions</code> overrun, cross-arch register conversion.</td></tr>
+</table>
+
+<div class="pn"><a href="networking.html"><small>Previous</small>Networking &amp; WSocket</a><a href="reference.html" style="text-align:right"><small>Next</small>Language reference</a></div>
+</article></main><script>
+const K=/\b(Module|Block|LASM|Bitfield|Vector_Table|Repeat|Takes|Produces|Declares|Register|Registers|Preserve|Implements|End|Give|Return|If|Else|Loop|Call|Tail_Call|Extern|Symbol|Constant|Data|Bss|Section|Align|Stride|Entry|Architecture|ABI|Naked|Export|No_Spill|Max_Instructions|Constant_Time|Volatile|MMIO|Pinned|Scratch|Secret|Address|Raw|Select|Fma|Count_Leading_Zeros|Pop_Count|Byte_Swap|Rotate_Right|Crc32|Load|Store|Load_Volatile|Store_Volatile|Load_Acquire|Store_Release|Cas|Atomic_Add|Barrier_DMB|Barrier_DSB|Barrier_ISB|MFence|LFence|SFence|Nop|Wfi|Wfe|Sev|Yield|Halt|Syscall|Svc|Eret|Sret|Mret|Iretq|Cli|Sti|Tlb_Invalidate|Sfence_Vma|Cache_Clean|Invlpg|Lgdt|Lidt|Ltr|Read_SysReg|Write_SysReg|Read_Msr|Write_Msr|Port_In_8|Port_In_16|Port_In_32|Port_Out_8|Port_Out_16|Port_Out_32|OffsetOf|SizeOf|as|As|Print|Record)\b/g;
+const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64|32x4|64x2)|Unsigned_(?:8x16|32x4|64x2)|Signed_32x4|Pointer|Boolean)\b/g;
+document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
+const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+while(m=re.exec(s)){let x=m[0],e=E(x);
+if(m[1])o.push('<span class=c>'+e+'</span>');else if(m[2])o.push('<span class=s>'+e+'</span>');else if(m[3])o.push('<span class=n>'+e+'</span>');
+else if(m[4]){K.lastIndex=0;T.lastIndex=0;o.push(K.test(x)?'<span class=k>'+e+'</span>':T.test(x)?'<span class=t>'+e+'</span>':e)}else o.push(e)}
+el.innerHTML=o.join('')});
+document.querySelectorAll('pre').forEach(p=>{const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard.writeText(p.innerText.replace(/Copy$/,'').trimEnd());b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};p.appendChild(b)});
+const q=document.getElementById('q');q&&q.addEventListener('input',()=>{const v=q.value.toLowerCase();document.querySelectorAll('.side a').forEach(a=>a.style.display=a.textContent.toLowerCase().includes(v)?'':'none')});
+document.getElementById('mb')&&(mb.onclick=()=>document.body.classList.toggle('o'));
+</script></body></html>

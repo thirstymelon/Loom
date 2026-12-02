@@ -111,25 +111,62 @@ function run(command, args, options = {}, requestId, ownerKey) {
   });
 }
 
+function detectToolchainKind(root) {
+  if (root) {
+    try {
+      let text = '';
+      for (const fname of ['loom.toml', 'config.toml']) {
+        const p = path.join(root, fname);
+        if (fs.existsSync(p)) { text = fs.readFileSync(p, 'utf8'); break; }
+      }
+      let section = '';
+      let target = '';
+      let cpu = '';
+      let selected = '';
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.replace(/#.*/, '').trim();
+        const heading = /^\[([^\]]+)\]$/.exec(line);
+        if (heading) { section = heading[1].toLowerCase(); continue; }
+        const entry = /^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/.exec(line);
+        if (!entry) continue;
+        const key = entry[1].toLowerCase();
+        if (section === 'build' && key === 'target') target = entry[2].toLowerCase();
+        if (section === 'build' && key === 'cpu') cpu = entry[2].toLowerCase();
+        if (section === 'toolchain' && (key === 'name' || key === 'toolchain')) selected = entry[2].toLowerCase();
+      }
+      if (selected === 'rp2040' || target.includes('thumbv6m') || cpu.includes('cortex-m0plus')) return 'rp2040';
+      if (selected === 'loom-lasm') return 'loom-lasm';
+      if (selected === 'native') return 'native';
+    } catch (_) {}
+  }
+  return 'native';
+}
+
 function findCompiler(root) {
   // A bare command name is a valid explicit choice; a path that no longer
   // exists must fall through to discovery rather than blocking it.
   if (compilerPath && (compilerPath.includes('/') || compilerPath.includes('\\')) && !fs.existsSync(compilerPath)) compilerPath = '';
   if (compilerPath) return compilerPath;
   if (process.env.LOOMC) return process.env.LOOMC;
-  const kinds = [];
-  try {
-    const marker = process.env.HOME ? path.join(process.env.HOME, '.loom', 'default_toolchain') : '';
-    const selected = marker ? fs.readFileSync(marker, 'utf8').trim().toLowerCase() : '';
-    if (selected === 'native' || selected === 'rp2040') kinds.push(selected);
-  } catch (_) {}
-  for (const kind of ['native', 'rp2040']) if (!kinds.includes(kind)) kinds.push(kind);
+  const preferredKind = detectToolchainKind(root);
+  const kinds = [preferredKind, 'native'];
+
   const candidates = [];
-  if (process.env.HOME) {
-    candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc'));
-  }
   if (root) candidates.push(path.join(root, 'bin', 'loomc'), path.join(root, 'loomc'), path.join(root, '.build', 'loomc'));
-  if (process.env.HOME) for (const kind of kinds) candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', kind, 'bin', 'loomc'));
+
+  if (process.env.HOME) {
+    if (preferredKind === 'rp2040') {
+      candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc-rp2040'));
+      candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', 'rp2040', 'bin', 'loomc-rp2040'));
+    }
+    for (const kind of kinds) {
+      candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', kind, 'bin', 'loomc'));
+      candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', kind, 'bin', 'loomc-native'));
+    }
+    candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc'));
+    candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc-native'));
+  }
+
   for (const prefix of ['/usr/local/share/loom/toolchains', '/usr/share/loom/toolchains', '/opt/loom/toolchains']) {
     for (const kind of kinds) candidates.push(path.join(prefix, kind, 'bin', 'loomc'));
   }
@@ -150,7 +187,7 @@ async function collectSourceFiles(root) {
       if (entry.name.startsWith('.') && EXCLUDED_DIRS.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) { if (!EXCLUDED_DIRS.has(entry.name)) stack.push(full); }
-      else if (entry.isFile() && entry.name.endsWith('.loom')) files.push(path.resolve(full));
+      else if (entry.isFile() && (entry.name.endsWith('.loom') || entry.name.endsWith('.lasm'))) files.push(path.resolve(full));
     }
   }
   return files.sort();
@@ -160,7 +197,7 @@ function allWorkspaceFiles() {
   const indexedPaths = new Set((semantic.sources || []).map(source => path.resolve(source.path)));
   for (const uri of documents.keys()) {
     const file = pathForUri(uri);
-    if (file && file.endsWith('.loom')) indexedPaths.add(file);
+    if (file && (file.endsWith('.loom') || file.endsWith('.lasm'))) indexedPaths.add(file);
   }
   return [...indexedPaths].sort();
 }
@@ -531,6 +568,43 @@ function currentBlockName(uri, position) {
 
 function completion(uri, position) {
   const doc = documents.get(uri); if (!doc) return [];
+  const isLasm = uri.toLowerCase().endsWith('.lasm');
+  if (isLasm) {
+    const items = [];
+    const ARM64_REGS = [
+      'X0','X1','X2','X3','X4','X5','X6','X7','X8','X9','X10','X11','X12','X13','X14','X15',
+      'X16','X17','X18','X19','X20','X21','X22','X23','X24','X25','X26','X27','X28','X29','X30','SP','XZR',
+      'W0','W1','W2','W3','W4','W5','W6','W7','W8','W9','W10','W11','W12','W13','W14','W15',
+      'W16','W17','W18','W19','W20','W21','W22','W23','W24','W25','W26','W27','W28','W29','W30','WZR'
+    ];
+    for (const r of ARM64_REGS) {
+      items.push({ label: r, kind: 6, detail: `ARM64 CPU Register ${r}`, sortText: `2_${r}` });
+    }
+    const LASM_KEYWORDS = [
+      'Low_Level Block','Architecture ARM64 Export','Architecture ARM64','Registers','Implements',
+      'End','Volatile','Load','Store','Load_Volatile','Store_Volatile','Return','Loop','If','Else','As'
+    ];
+    for (const kw of LASM_KEYWORDS) {
+      items.push({ label: kw, kind: 14, detail: 'Loom-LASM keyword', sortText: `4_${kw}` });
+    }
+    const LASM_TYPES = ['Unsigned_64','Unsigned_32','Unsigned_16','Unsigned_8','Signed_64','Signed_32','Signed_16','Signed_8','Pointer'];
+    for (const t of LASM_TYPES) {
+      items.push({ label: t, kind: 7, detail: `Loom-LASM type ${t}`, sortText: `3_${t}` });
+    }
+    const regAliasRegex = /\b([XW][0-9]+|SP)\s+as\s+([A-Za-z0-9_]+)\s*:\s*(?:Volatile\s+)?([A-Za-z0-9_]+)/g;
+    let match;
+    while ((match = regAliasRegex.exec(doc.text)) !== null) {
+      items.push({
+        label: match[2],
+        kind: 6,
+        detail: `${match[2]} -> ${match[1]} : ${match[3]}`,
+        documentation: `Hardware register ${match[1]} bound to ${match[2]}`,
+        sortText: `0_${match[2]}`
+      });
+    }
+    return items;
+  }
+
   const words = new Set([...loom.KEYWORDS, ...loom.BUILTIN_TYPES]);
   const offset = offsetAt(doc.text, position);
   let localAnalysis = null;

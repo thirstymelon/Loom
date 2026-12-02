@@ -181,6 +181,7 @@ void      loom_hmap_free(LoomHMap* m);
    File I/O API (Loom Native)
    --------------------------------------------------------------------------- */
 void*    loom_file_open(const char* path, int mode, int* err);
+void*    loom_file_open_mode(const char* path, const char* modestr, int* err);
 uint64_t loom_file_read(void* handle, void* buf, uint64_t max_bytes, int* err);
 char*    loom_file_read_all(const char* path, int* err);
 uint64_t loom_file_write(void* handle, const void* data, uint64_t len, int* err);
@@ -191,6 +192,10 @@ void     loom_file_write_f64(void* handle, double val);
 void     loom_file_write_bool(void* handle, bool val);
 void     loom_file_write_char(void* handle, char c);
 void     loom_file_write_newline(void* handle);
+int32_t  loom_file_seek(void* handle, int64_t offset, int32_t whence);
+int64_t  loom_file_tell(void* handle);
+int32_t  loom_file_truncate(void* handle, int64_t length);
+int32_t  loom_file_flush(void* handle);
 int      loom_file_close(void* handle);
 
 /* ---------------------------------------------------------------------------

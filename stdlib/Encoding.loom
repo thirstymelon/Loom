@@ -1,0 +1,405 @@
+Module Encoding
+
+Enum Encoding_Error : Signed_32
+    Err_Invalid_Base64 = 1
+    Err_Invalid_Hex    = 2
+    Err_Invalid_Url    = 3
+End Encoding_Error
+
+Record Query_Param
+    Key : Text
+    Val : Text
+End Query_Param
+
+Block Base64_Val Takes
+    Ch : Unsigned_8
+Produces Signed_32
+Implements
+    If Ch >= 65 And Ch <= 90
+        Give (Ch - 65) as Signed_32
+    End If
+    If Ch >= 97 And Ch <= 122
+        Give ((Ch - 97) + 26) as Signed_32
+    End If
+    If Ch >= 48 And Ch <= 57
+        Give ((Ch - 48) + 52) as Signed_32
+    End If
+    If Ch == 43 Or Ch == 45
+        Give 62
+    End If
+    If Ch == 47 Or Ch == 95
+        Give 63
+    End If
+    Give -1
+End Base64_Val
+
+Block Hex_Val Takes
+    Ch : Unsigned_8
+Produces Signed_32
+Implements
+    If Ch >= 48 And Ch <= 57
+        Give (Ch - 48) as Signed_32
+    End If
+    If Ch >= 65 And Ch <= 70
+        Give ((Ch - 65) + 10) as Signed_32
+    End If
+    If Ch >= 97 And Ch <= 102
+        Give ((Ch - 97) + 10) as Signed_32
+    End If
+    Give -1
+End Hex_Val
+
+Block Base64_Encode_Impl Takes
+    Data    : Unsigned_8 Slice
+    UrlSafe : Boolean
+    Pad     : Boolean
+Produces Text
+Declares
+    Std_Alpha : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    Url_Alpha : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    Out       : Text
+    I         : Unsigned_64 = 1
+    Len       : Unsigned_64
+    B0        : Unsigned_32
+    B1        : Unsigned_32
+    B2        : Unsigned_32
+    Triple    : Unsigned_32
+    Rem       : Unsigned_64
+    I0        : Unsigned_32
+    I1        : Unsigned_32
+    I2        : Unsigned_32
+    I3        : Unsigned_32
+Implements
+    Len = Data.Length
+    Loop while I + 2 <= Len
+        B0 = Data[I] as Unsigned_32
+        B1 = Data[I + 1] as Unsigned_32
+        B2 = Data[I + 2] as Unsigned_32
+        Triple = (B0 LSL 16) | (B1 LSL 8) | B2
+        I0 = ((Triple LSR 18) & 63) + 1
+        I1 = ((Triple LSR 12) & 63) + 1
+        I2 = ((Triple LSR 6) & 63) + 1
+        I3 = (Triple & 63) + 1
+        If UrlSafe
+            Out += (Url_Alpha[I0] as Character)
+            Out += (Url_Alpha[I1] as Character)
+            Out += (Url_Alpha[I2] as Character)
+            Out += (Url_Alpha[I3] as Character)
+        Else
+            Out += (Std_Alpha[I0] as Character)
+            Out += (Std_Alpha[I1] as Character)
+            Out += (Std_Alpha[I2] as Character)
+            Out += (Std_Alpha[I3] as Character)
+        End If
+        I = I + 3
+    End Loop
+    Rem = Len - (I - 1)
+    If Rem == 1
+        Triple = (Data[I] as Unsigned_32) LSL 16
+        I0 = ((Triple LSR 18) & 63) + 1
+        I1 = ((Triple LSR 12) & 63) + 1
+        If UrlSafe
+            Out += (Url_Alpha[I0] as Character)
+            Out += (Url_Alpha[I1] as Character)
+        Else
+            Out += (Std_Alpha[I0] as Character)
+            Out += (Std_Alpha[I1] as Character)
+        End If
+        If Pad
+            Out += (61 as Character)
+            Out += (61 as Character)
+        End If
+    Else If Rem == 2
+        Triple = ((Data[I] as Unsigned_32) LSL 16) | ((Data[I + 1] as Unsigned_32) LSL 8)
+        I0 = ((Triple LSR 18) & 63) + 1
+        I1 = ((Triple LSR 12) & 63) + 1
+        I2 = ((Triple LSR 6) & 63) + 1
+        If UrlSafe
+            Out += (Url_Alpha[I0] as Character)
+            Out += (Url_Alpha[I1] as Character)
+            Out += (Url_Alpha[I2] as Character)
+        Else
+            Out += (Std_Alpha[I0] as Character)
+            Out += (Std_Alpha[I1] as Character)
+            Out += (Std_Alpha[I2] as Character)
+        End If
+        If Pad
+            Out += (61 as Character)
+        End If
+    End If
+    Give Out
+End Base64_Encode_Impl
+
+Block Base64_Encode Takes
+    Data : Unsigned_8 Slice
+Produces Text
+Implements
+    Give Base64_Encode_Impl(Data, False, True)
+End Base64_Encode
+
+Block Base64_Encode_Text Takes
+    Txt : Text
+Produces Text
+Declares
+    Buf : Unsigned_8 Vector = {}
+    I   : Unsigned_64 = 1
+    Empty_Txt : Text
+Implements
+    If Txt.Length == 0
+        Give Empty_Txt
+    End If
+    Loop while I <= Txt.Length
+        Buf.Push(Txt[I])
+        I = I + 1
+    End Loop
+    Give Base64_Encode_Impl(Buf[1 .. Buf.Length], False, True)
+End Base64_Encode_Text
+
+Block Base64Url_Encode Takes
+    Data : Unsigned_8 Slice
+Produces Text
+Implements
+    Give Base64_Encode_Impl(Data, True, False)
+End Base64Url_Encode
+
+Block Base64Url_Encode_Text Takes
+    Txt : Text
+Produces Text
+Declares
+    Buf : Unsigned_8 Vector = {}
+    I   : Unsigned_64 = 1
+    Empty_Txt : Text
+Implements
+    If Txt.Length == 0
+        Give Empty_Txt
+    End If
+    Loop while I <= Txt.Length
+        Buf.Push(Txt[I])
+        I = I + 1
+    End Loop
+    Give Base64_Encode_Impl(Buf[1 .. Buf.Length], True, False)
+End Base64Url_Encode_Text
+
+Block Base64_Decode_Impl Takes
+    Txt : Text
+Produces Unsigned_8 Vector or Encoding_Error
+Declares
+    Out  : Unsigned_8 Vector = {}
+    Buf  : Unsigned_32 = 0
+    Bits : Unsigned_32 = 0
+    I    : Unsigned_64 = 1
+    Ch   : Unsigned_8
+    V    : Signed_32
+Implements
+    Loop while I <= Txt.Length
+        Ch = Txt[I]
+        If Ch == 61 Or Ch == 32 Or Ch == 10 Or Ch == 13 Or Ch == 9
+            I = I + 1
+            Skip
+        End If
+        V = Base64_Val(Ch)
+        If V < 0
+            Give Encoding_Error.Err_Invalid_Base64
+        End If
+        Buf = (Buf LSL 6) | (V as Unsigned_32)
+        Bits = Bits + 6
+        If Bits >= 8
+            Bits = Bits - 8
+            Out.Push(((Buf LSR Bits) & 0xFF) as Unsigned_8)
+        End If
+        I = I + 1
+    End Loop
+    Give Out
+End Base64_Decode_Impl
+
+Block Base64_Decode Takes
+    Txt : Text
+Produces Unsigned_8 Vector or Encoding_Error
+Implements
+    Give Base64_Decode_Impl(Txt)
+End Base64_Decode
+
+Block Base64Url_Decode Takes
+    Txt : Text
+Produces Unsigned_8 Vector or Encoding_Error
+Implements
+    Give Base64_Decode_Impl(Txt)
+End Base64Url_Decode
+
+Block Hex_Encode Takes
+    Data : Unsigned_8 Slice
+Produces Text
+Declares
+    Hex_Alpha : String = "0123456789abcdef"
+    Out       : Text
+    I         : Unsigned_64 = 1
+    B         : Unsigned_8
+Implements
+    Loop while I <= Data.Length
+        B = Data[I]
+        Out += (Hex_Alpha[((B LSR 4) & 0x0F) + 1] as Character)
+        Out += (Hex_Alpha[(B & 0x0F) + 1] as Character)
+        I = I + 1
+    End Loop
+    Give Out
+End Hex_Encode
+
+Block Hex_Decode Takes
+    Txt : Text
+Produces Unsigned_8 Vector or Encoding_Error
+Declares
+    Out : Unsigned_8 Vector = {}
+    I   : Unsigned_64 = 1
+    Hi  : Signed_32
+    Lo  : Signed_32
+Implements
+    If (Txt.Length % 2) != 0
+        Give Encoding_Error.Err_Invalid_Hex
+    End If
+    Loop while I <= Txt.Length
+        Hi = Hex_Val(Txt[I])
+        Lo = Hex_Val(Txt[I + 1])
+        If Hi < 0 Or Lo < 0
+            Give Encoding_Error.Err_Invalid_Hex
+        End If
+        Out.Push((((Hi LSL 4) | Lo) & 0xFF) as Unsigned_8)
+        I = I + 2
+    End Loop
+    Give Out
+End Hex_Decode
+
+Block Is_Unreserved Takes
+    Ch : Unsigned_8
+Produces Boolean
+Implements
+    If Ch >= 65 And Ch <= 90
+        Give True
+    End If
+    If Ch >= 97 And Ch <= 122
+        Give True
+    End If
+    If Ch >= 48 And Ch <= 57
+        Give True
+    End If
+    If Ch == 45 Or Ch == 95 Or Ch == 46 Or Ch == 126
+        Give True
+    End If
+    Give False
+End Is_Unreserved
+
+Block Url_Encode Takes
+    Txt : Text
+Produces Text
+Declares
+    Hex_Alpha : String = "0123456789ABCDEF"
+    Out       : Text
+    I         : Unsigned_64 = 1
+    B         : Unsigned_8
+Implements
+    Loop while I <= Txt.Length
+        B = Txt[I]
+        If Is_Unreserved(B)
+            Out += (B as Character)
+        Else
+            Out += (37 as Character)
+            Out += (Hex_Alpha[((B LSR 4) & 0x0F) + 1] as Character)
+            Out += (Hex_Alpha[(B & 0x0F) + 1] as Character)
+        End If
+        I = I + 1
+    End Loop
+    Give Out
+End Url_Encode
+
+Block Url_Decode Takes
+    Txt : Text
+Produces Text or Encoding_Error
+Declares
+    Out : Text
+    I   : Unsigned_64 = 1
+    B   : Unsigned_8
+    Hi  : Signed_32
+    Lo  : Signed_32
+Implements
+    Loop while I <= Txt.Length
+        B = Txt[I]
+        If B == 43
+            Out += (32 as Character)
+            I = I + 1
+        Else If B == 37
+            If I + 2 > Txt.Length
+                Give Encoding_Error.Err_Invalid_Url
+            End If
+            Hi = Hex_Val(Txt[I + 1])
+            Lo = Hex_Val(Txt[I + 2])
+            If Hi < 0 Or Lo < 0
+                Give Encoding_Error.Err_Invalid_Url
+            End If
+            Out += ((((Hi LSL 4) | Lo) & 0xFF) as Character)
+            I = I + 3
+        Else
+            Out += (B as Character)
+            I = I + 1
+        End If
+    End Loop
+    Give Out
+End Url_Decode
+
+Block Parse_Query Takes
+    Query : Text
+Produces Query_Param Vector
+Declares
+    Out     : Query_Param Vector = {}
+    I       : Unsigned_64 = 1
+    Len     : Unsigned_64
+    Start   : Unsigned_64
+    Eq_Pos  : Unsigned_64
+    End_Pos : Unsigned_64
+    K       : Unsigned_64
+    Raw_Key : Text
+    Raw_Val : Text
+    Empty_T : Text
+    Param   : Query_Param
+Implements
+    Len = Query.Length
+    If Len > 0 And Query[1] == 63
+        I = 2
+    End If
+    Loop while I <= Len
+        Start = I
+        Eq_Pos = 0
+        Loop while I <= Len And Query[I] != 38
+            If Query[I] == 61 And Eq_Pos == 0
+                Eq_Pos = I
+            End If
+            I = I + 1
+        End Loop
+        End_Pos = I - 1
+        Raw_Key = Copy Empty_T
+        Raw_Val = Copy Empty_T
+        If Eq_Pos > 0
+            K = Start
+            Loop while K < Eq_Pos
+                Raw_Key += (Query[K] as Character)
+                K = K + 1
+            End Loop
+            K = Eq_Pos + 1
+            Loop while K <= End_Pos
+                Raw_Val += (Query[K] as Character)
+                K = K + 1
+            End Loop
+        Else
+            K = Start
+            Loop while K <= End_Pos
+                Raw_Key += (Query[K] as Character)
+                K = K + 1
+            End Loop
+        End If
+        If Raw_Key.Length > 0 Or Raw_Val.Length > 0
+            Param.Key = Url_Decode(Raw_Key).On_Error(Ignore)
+            Param.Val = Url_Decode(Raw_Val).On_Error(Ignore)
+            Out.Push(Move Param)
+        End If
+        I = I + 1
+    End Loop
+    Give Out
+End Parse_Query

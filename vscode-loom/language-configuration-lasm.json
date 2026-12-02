@@ -1,0 +1,49 @@
+{
+  "comments": {
+    "lineComment": "#"
+  },
+  "brackets": [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"]
+  ],
+  "autoClosingPairs": [
+    { "open": "(", "close": ")" },
+    { "open": "[", "close": "]" },
+    { "open": "{", "close": "}" },
+    { "open": "\"", "close": "\"" },
+    { "open": "'", "close": "'" }
+  ],
+  "surroundingPairs": [
+    { "open": "(", "close": ")" },
+    { "open": "[", "close": "]" },
+    { "open": "{", "close": "}" },
+    { "open": "\"", "close": "\"" },
+    { "open": "'", "close": "'" }
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?:Low_Level\\s+Block\\b.*|Block\\b.*|Registers\\s*$|Implements\\s*$|Loop\\b.*|If\\b.*|Else\\b.*)(?:\\s*(?:#|//).*)?$",
+    "decreaseIndentPattern": "^\\s*(?:End\\b.*|Else\\b.*|Implements\\s*$)(?:\\s*(?:#|//).*)?$"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*(?:Low_Level\\s+Block\\b.*|Block\\b.*|Registers\\s*$|Implements\\s*$|Loop\\b.*|If\\b.*|Else\\b.*)(?:\\s*(?:#|//).*)?$",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "beforeText": "^\\s*End\\s+.*$",
+      "action": {
+        "indent": "none"
+      }
+    }
+  ],
+  "folding": {
+    "offSide": false,
+    "markers": {
+      "start": "^\\s*(?:Low_Level\\s+Block|Block|Registers|Loop|If|#region)\\b",
+      "end": "^\\s*(?:End|#endregion)\\b"
+    }
+  }
+}

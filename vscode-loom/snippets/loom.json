@@ -389,17 +389,19 @@
       "",
       "Block Main",
       "Declares",
-      "    LED_PIN : Constant Gpio.Pin = Gpio.PICO_LED_PIN",
+      "    LED : Gpio.Pin = 25",
+      "    Usb : Usb_Cdc.Serial",
       "    Tick : Unsigned_32 = 0",
       "Implements",
-      "    LED_PIN.Init_Output()",
+      "    LED.Init_Output()",
+      "    Usb.Init()",
       "    Time.Sleep_MS(500)",
       "    Print(\"Raspberry Pi Pico initialized!\\n\")",
       "",
       "    Loop",
-      "        LED_PIN.Toggle()",
+      "        LED.Toggle()",
       "        Tick = Tick + 1",
-      "        If Usb_Cdc.Is_Configured()",
+      "        If Usb.Is_Configured()",
       "            Print(\"Blink tick=<Tick>\\n\")",
       "        End If",
       "        Time.Sleep_MS(500)",
@@ -411,13 +413,80 @@
   "RP2040 GPIO Pin": {
     "prefix": "rp2040_gpio",
     "body": [
-      "${1:Pin} : Constant Gpio.Pin = Gpio.Pin_${2:16}",
+      "${1:Pin} : Gpio.Pin = ${2:16}",
       "${1:Pin}.Init_Output()",
       "${1:Pin}.High()",
       "Time.Sleep_MS(250)",
       "${1:Pin}.Low()"
     ],
     "description": "RP2040 GPIO pin control using dot notation"
+  },
+  "RP2040 PWM Output": {
+    "prefix": "rp2040_pwm",
+    "body": [
+      "${1:Pwm_Out} : Pwm.Output",
+      "try ${1:Pwm_Out}.Init(Gpio.Pin_${2:16})",
+      "${1:Pwm_Out}.Set_Frequency(${3:1000})",
+      "${1:Pwm_Out}.Set_Duty(${4:50})"
+    ],
+    "description": "RP2040 PWM output with automatic frequency and duty calculation"
+  },
+  "RP2040 ADC Input": {
+    "prefix": "rp2040_adc",
+    "body": [
+      "${1:Adc_In} : Adc.Input",
+      "try ${1:Adc_In}.Init(Gpio.Pin_${2:26})",
+      "${3:Mv} = ${1:Adc_In}.Read_MV()"
+    ],
+    "description": "RP2040 ADC analog input channel"
+  },
+  "RP2040 I2C Bus": {
+    "prefix": "rp2040_i2c",
+    "body": [
+      "${1:I2c_Bus} : I2c.Bus",
+      "try ${1:I2c_Bus}.Init(Gpio.Pin_${2:4}, Gpio.Pin_${3:5}, ${4:400000})",
+      "If ${1:I2c_Bus}.Probe(${5:0x3C})",
+      "    $0",
+      "End If"
+    ],
+    "description": "RP2040 I2C bus initialization with auto-detected controller"
+  },
+  "RP2040 SPI Device": {
+    "prefix": "rp2040_spi",
+    "body": [
+      "${1:Spi_Dev} : Spi.Device",
+      "try ${1:Spi_Dev}.Init(Gpio.Pin_${2:18}, Gpio.Pin_${3:19}, Gpio.Pin_${4:16}, ${5:1000000})",
+      "${6:Rx} = ${1:Spi_Dev}.Transfer_Byte(${7:0x00})"
+    ],
+    "description": "RP2040 SPI master device initialization"
+  },
+  "RP2040 UART Port": {
+    "prefix": "rp2040_uart",
+    "body": [
+      "${1:Serial} : Uart.Port",
+      "try ${1:Serial}.Init(Gpio.Pin_${2:0}, Gpio.Pin_${3:1}, ${4:115200})",
+      "${1:Serial}.Write_Line(\"${5:Hello UART}\")"
+    ],
+    "description": "RP2040 UART serial port initialization"
+  },
+  "RP2040 DMA Stream": {
+    "prefix": "rp2040_dma",
+    "body": [
+      "${1:Dma_Ch} : Dma.Stream",
+      "try ${1:Dma_Ch}.Init()",
+      "${1:Dma_Ch}.Transfer_Words(${2:Src_Addr}, ${3:Dst_Addr}, ${4:16})",
+      "${1:Dma_Ch}.Wait()"
+    ],
+    "description": "RP2040 DMA channel auto-claim and transfer"
+  },
+  "RP2040 PIO State Machine": {
+    "prefix": "rp2040_pio",
+    "body": [
+      "${1:Sm} : Pio.State_Machine",
+      "try ${1:Sm}.Init(${2:My_Pio}_Program(), Gpio.Pin_${3:16}, ${4:1}, ${5:1000000})",
+      "${1:Sm}.Enable()"
+    ],
+    "description": "RP2040 PIO state machine initialization"
   },
   "RP2040 Mutex Lock": {
     "prefix": "rp2040_mutex",
@@ -429,5 +498,154 @@
       "Lock.Unlock()"
     ],
     "description": "RP2040 hardware mutex lock and unlock"
+  },
+  "RP2040 Flash Storage": {
+    "prefix": "rp2040_flash",
+    "body": [
+      "${1:Store} : Flash.Region",
+      "_ = try ${1:Store}.Init_Default()",
+      "_ = try ${1:Store}.Erase_Sector(0)",
+      "_ = try ${1:Store}.Write(0, ${2:Buf}[1..4])",
+      "_ = try ${1:Store}.Read(0, ${2:Buf}[1..4])"
+    ],
+    "description": "RP2040 safe QSPI flash storage region (top 64 KB)"
+  },
+  "RP2040 GPIO Edge IRQ": {
+    "prefix": "rp2040_irq",
+    "body": [
+      "Block ${1:On_Button_Press}",
+      "Implements",
+      "    $0",
+      "End ${1:On_Button_Press}",
+      "",
+      "${2:Btn} : Gpio.Pin = ${3:14}",
+      "${2:Btn}.Init_Input(Gpio.Pull.Up)",
+      "${2:Btn}.On_Falling(${1:On_Button_Press})"
+    ],
+    "description": "RP2040 GPIO falling-edge interrupt callback"
+  },
+  "Safety-Critical Unique Range Variable": {
+    "prefix": "safety_unique_range",
+    "body": [
+      "${1:Percentage} : Unique ${2:Unsigned_8} range ${3:1}..${4:100} = ${5:50}"
+    ],
+    "description": "Unique range-constrained variable preventing unit/domain mixing"
+  },
+  "Safety-Critical Bounded Loop": {
+    "prefix": "loop_bounded",
+    "body": [
+      "Loop min ${1:1} max ${2:32} while ${3:Cond}",
+      "    $0",
+      "End Loop"
+    ],
+    "description": "Bounded loop with static min/max iteration hints for WCET"
+  },
+  "Real-Time Deterministic Spawn": {
+    "prefix": "rt_spawn",
+    "body": [
+      "${1:Task_H} = Spawn ${2:Flight_Loop}() on ${3|Core_0,Core_1|} Priority ${4:7} Period ${5:2} ms Deadline ${6:1} ms Stack ${7:2048}"
+    ],
+    "description": "Spawn a deterministic real-time task with priority, period, deadline, and stack budget"
+  },
+  "Tagged Record declaration": {
+    "prefix": "tagged_record",
+    "body": [
+      "Tagged Record ${1:Name}",
+      "    ${2:Field} : ${3:Signed_32}",
+      "End ${1:Name}"
+    ],
+    "description": "Polymorphic Tagged Record supporting inheritance"
+  },
+  "Packed Record declaration": {
+    "prefix": "packed_record",
+    "body": [
+      "Packed Record ${1:Name}",
+      "    ${2:Field} : ${3:Unsigned_8}",
+      "End ${1:Name}"
+    ],
+    "description": "Zero-padding memory-compact Packed Record"
+  },
+  "Untyped Enum declaration": {
+    "prefix": "untyped_enum",
+    "body": [
+      "Enum ${1:Name}",
+      "    ${2:FIRST}",
+      "    ${3:SECOND}",
+      "End ${1:Name}"
+    ],
+    "description": "Untyped enum with automatic Signed_32 underlying integer"
+  },
+  "Simple Block without Implements": {
+    "prefix": "block_simple",
+    "body": [
+      "Block ${1:Name}",
+      "    ${0:Print(\"Hello\\n\")}",
+      "End ${1:Name}"
+    ],
+    "description": "Direct routine without Takes/Produces/Declares (Implements omitted)"
+  },
+  "Low_Level Block": {
+    "prefix": "low_level_block",
+    "body": [
+      "Low_Level Block ${1:Name} Architecture ARM64 Export",
+      "Registers",
+      "    ${2:X0 as Input : Unsigned_64}",
+      "Implements",
+      "    ${0}",
+      "    Return",
+      "End ${1:Name}"
+    ],
+    "description": "ARM64 Low_Level Block routine"
+  },
+  "Big_Endian Packed Record": {
+    "prefix": "big_endian_record",
+    "body": [
+      "Big_Endian Packed Record ${1:Header}",
+      "    ${2:Field} : ${3:Unsigned_32}",
+      "End ${1:Header}"
+    ],
+    "description": "Wire-format Big_Endian Packed Record with automatic byte swapping"
+  },
+  "HTTP Server": {
+    "prefix": "http_server",
+    "body": [
+      "${1:Srv} : Http.Server",
+      "${1:Srv}.Bind(\"${2:127.0.0.1}\", ${3:8080}).On_Error(Panic)",
+      "${4:Client} = ${1:Srv}.Accept().On_Error(Panic)"
+    ],
+    "description": "Bind and accept connections on Http.Server"
+  },
+  "WSocket Upgrade": {
+    "prefix": "wsocket_upgrade",
+    "body": [
+      "${1:Ws_Sock} : WSocket.Socket",
+      "${1:Ws_Sock}.Upgrade(${2:Stream}, ${3:Req}).On_Error(Panic)",
+      "${4:Msg} = ${1:Ws_Sock}.Receive().On_Error(Panic)"
+    ],
+    "description": "Upgrade an HTTP connection to WSocket.Socket and receive frames"
+  },
+  "JSON Parse Document": {
+    "prefix": "json_parse",
+    "body": [
+      "${1:Doc} : Json.Document",
+      "${1:Doc} = Json.Parse(${2:Raw}).On_Error(Panic)",
+      "$0"
+    ],
+    "description": "Parse JSON text into a Json.Document arena"
+  },
+  "Inline LASM Block": {
+    "prefix": "lasm_block",
+    "body": [
+      "LASM Block ${1:Name}",
+      "Takes",
+      "    ${2:A} : ${3:Signed_64}",
+      "Produces ${4:Signed_64}",
+      "Register",
+      "    ${5:X5} : ${4:Signed_64}",
+      "Implements",
+      "    ${0}",
+      "End ${1:Name}"
+    ],
+    "description": "Inline Loom-LASM assembly block inside a .loom file"
   }
 }

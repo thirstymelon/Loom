@@ -77,6 +77,15 @@ struct Type {
     std::shared_ptr<Type> keyType = nullptr;
     std::shared_ptr<Type> valueType = nullptr;
     std::vector<Type> tupleTypes;
+    bool hasRange = false;
+    bool rangeIsFloat = false;
+    __int128 rangeMinI = 0;
+    __int128 rangeMaxI = 0;
+    double rangeMinF = 0.0;
+    double rangeMaxF = 0.0;
+    bool isUnique = false;
+    std::uint64_t uniqueId = 0;
+    std::string uniqueName;
 
     Type() = default;
     Type(TypeKind k, unsigned b = 0, std::string n = "", bool es = false)
@@ -193,6 +202,8 @@ struct Type {
         if ((kind == TypeKind::Pointer || kind == TypeKind::BlockPointer) && o.kind == TypeKind::NullType) return true;
         if (kind != o.kind || bits != o.bits || name != o.name || enumSigned != o.enumSigned)
             return false;
+        if (isUnique && o.isUnique && uniqueId != o.uniqueId)
+            return false;
         if (kind == TypeKind::Pointer || kind == TypeKind::Slice || kind == TypeKind::TaskHandle ||
             kind == TypeKind::SmartPointer || kind == TypeKind::Channel || kind == TypeKind::Atomic || kind == TypeKind::Future) {
             if (!pointeeType || !o.pointeeType) return pointeeType == o.pointeeType;
@@ -214,32 +225,33 @@ struct Type {
             return true;
         }
         if (kind == TypeKind::Text) {
-            return o.kind == TypeKind::Text;
-        }
-        if (kind == TypeKind::Vector) {
+            if (o.kind != TypeKind::Text) return false;
+        } else if (kind == TypeKind::Vector) {
             if (o.kind != TypeKind::Vector) return false;
-            if (!pointeeType || !o.pointeeType) return pointeeType == o.pointeeType;
-            return *pointeeType == *o.pointeeType;
-        }
-        if (kind == TypeKind::FileHandle) {
-            return o.kind == TypeKind::FileHandle;
+            if (!pointeeType || !o.pointeeType) {
+                if (pointeeType != o.pointeeType) return false;
+            } else if (*pointeeType != *o.pointeeType) {
+                return false;
+            }
+        } else if (kind == TypeKind::FileHandle) {
+            if (o.kind != TypeKind::FileHandle) return false;
         }
         if (kind == TypeKind::Array) {
             if (arraySize != o.arraySize) return false;
-            if (!pointeeType || !o.pointeeType) return pointeeType == o.pointeeType;
-            return *pointeeType == *o.pointeeType;
-        }
-        if (kind == TypeKind::Tuple) {
+            if (!pointeeType || !o.pointeeType) {
+                if (pointeeType != o.pointeeType) return false;
+            } else if (*pointeeType != *o.pointeeType) {
+                return false;
+            }
+        } else if (kind == TypeKind::Tuple) {
             if (o.kind != TypeKind::Tuple || tupleTypes.size() != o.tupleTypes.size()) return false;
             for (size_t i = 0; i < tupleTypes.size(); ++i) {
                 if (tupleTypes[i] != o.tupleTypes[i]) return false;
             }
-            return true;
-        }
-        if (kind == TypeKind::HMap) {
+        } else if (kind == TypeKind::HMap) {
             if (o.kind != TypeKind::HMap) return false;
             if (!keyType || !o.keyType || !valueType || !o.valueType) return false;
-            return *keyType == *o.keyType && *valueType == *o.valueType;
+            if (*keyType != *o.keyType || *valueType != *o.valueType) return false;
         }
         if (errorType || o.errorType) {
             if (!errorType || !o.errorType) return false;

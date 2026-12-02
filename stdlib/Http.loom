@@ -365,3 +365,131 @@ Implements
     Headers += "\r\n"
     Give Request("POST", Url, Headers, Body, Ca_Path)
 End Post_With_Roots
+
+Record Server_Request
+    Method  : Text
+    Path    : Text
+    Headers : Text
+    Body    : Text
+End Server_Request
+
+Block Parse_Server_Request Takes
+    Raw : Text
+Produces Server_Request
+Declares
+    Req        : Server_Request
+    Line_End   : Unsigned_64 = 1
+    Sp1        : Unsigned_64 = 1
+    Sp2        : Unsigned_64 = 1
+    Hdr_End    : Unsigned_64 = 1
+    I          : Unsigned_64 = 1
+Implements
+    Loop while Line_End + 1 <= Raw.Length
+        If Raw[Line_End] == 13 And Raw[Line_End + 1] == 10
+            Exit
+        End If
+        Line_End = Line_End + 1
+    End Loop
+    Loop while Sp1 < Line_End And Raw[Sp1] != 32
+        Req.Method += (Raw[Sp1] as Character)
+        Sp1 = Sp1 + 1
+    End Loop
+    Sp2 = Sp1 + 1
+    Loop while Sp2 < Line_End And Raw[Sp2] != 32
+        Req.Path += (Raw[Sp2] as Character)
+        Sp2 = Sp2 + 1
+    End Loop
+    Hdr_End = Line_End + 2
+    Loop while Hdr_End + 3 <= Raw.Length
+        If Raw[Hdr_End] == 13 And Raw[Hdr_End + 1] == 10 And Raw[Hdr_End + 2] == 13 And Raw[Hdr_End + 3] == 10
+            Exit
+        End If
+        Req.Headers += (Raw[Hdr_End] as Character)
+        Hdr_End = Hdr_End + 1
+    End Loop
+    I = Hdr_End + 4
+    Loop while I <= Raw.Length
+        Req.Body += (Raw[I] as Character)
+        I = I + 1
+    End Loop
+    Give Req
+End Parse_Server_Request
+
+Block Format_Server_Response Takes
+    Status_Code  : Signed_32
+    Status_Text  : String
+    Content_Type : String
+    Body         : Text
+Produces Text
+Declares
+    Out : Text
+Implements
+    Out += "HTTP/1.1 "
+    Out += Status_Code
+    Out += " "
+    Out += Status_Text
+    Out += "\r\nContent-Type: "
+    Out += Content_Type
+    Out += "\r\nContent-Length: "
+    Out += (Body.Length as Signed_64)
+    Out += "\r\nConnection: close\r\n\r\n"
+    Out += Body
+    Give Out
+End Format_Server_Response
+
+Tagged Record Server
+    Fd      : Signed_32
+    Is_Open : Boolean
+Drop
+    If Is_Open And Fd >= 0
+        _ = Tcp_Close(Fd)
+        Is_Open = False
+        Fd = -1
+    End If
+End Server
+
+Block Bind Takes
+    Mut This : Server
+    Host     : String
+    Port     : Unsigned_16
+Produces Signed_32 or Net_Error
+Declares
+    New_Fd : Signed_32
+Implements
+    New_Fd = Tcp_Listen(Host, Port)
+    If New_Fd < 0
+        Give Net_Error.Err_Addr_In_Use
+    End If
+    This.Fd = New_Fd
+    This.Is_Open = True
+    Give 0
+End Bind
+
+Block Accept Takes
+    This : Server
+Produces Net.Tcp_Stream or Net_Error
+Declares
+    Cfd : Signed_32
+    S   : Net.Tcp_Stream
+Implements
+    If Not This.Is_Open
+        Give Net_Error.Err_Closed
+    End If
+    Cfd = Tcp_Accept(This.Fd)
+    If Cfd < 0
+        Give Net_Error.Err_Io
+    End If
+    S.Fd = Cfd
+    S.Is_Open = True
+    Give S
+End Accept
+
+Block Close Takes
+    Mut This : Server
+Implements
+    If This.Is_Open And This.Fd >= 0
+        _ = Tcp_Close(This.Fd)
+        This.Is_Open = False
+        This.Fd = -1
+    End If
+End Close

@@ -1,49 +1,15 @@
-# Build artifacts
+target/
+.loom/
+.loom-cache/
+config.lock
 .build/
 .build-release/
 build/
 bin/
 lib/
 share/
-dist/
-target/
-compiler/build/
-*.o
-*.dSYM
-/loomc
-/loom_demo
-*.out
-*.bin
-*.elf
-*.uf2
-*.ll
-*.tmp
-
-# Reference datasheets
-rp2040_datasheet/
-
-# Release installers & archives
-*.dmg
-*.pkg
-*.vsix
-*.zip
-*.tar.gz
-
-# Python cache
-__pycache__/
-*.pyc
-
-# VS Code extension build output
-vscode-loom/node_modules/
-vscode-loom/out/
-vscode-loom/*.vsix
-
-# OS and Editor
-.DS_Store
-*/.DS_Store
-*/*/.DS_Store
 .vscode/
-
-# System logs and caches
-.system_generated/
-
+*.vsix
+*.pkg
+node_modules/
+.DS_Store

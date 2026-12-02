@@ -1,0 +1,319 @@
+Module Crypto
+Import Encoding
+
+Enum Crypto_Error : Signed_32
+    Err_Crypto_Backend    = 1
+    Err_Invalid_Jwt       = 2
+    Err_Invalid_Signature = 3
+End Crypto_Error
+
+Block Sha256 Takes
+    Data : Unsigned_8 Slice
+Produces Unsigned_8 Array[32] or Crypto_Error
+Declares
+    Out   : Unsigned_8 Array[32]
+    Dummy : Unsigned_8 = 0
+    Rc    : Signed_32
+Implements
+    If Data.Length == 0
+        Rc = loom_crypto_sha256(Address(Dummy), 0, Address(Out[1]))
+    Else
+        Rc = loom_crypto_sha256(Address(Data[1]), Data.Length as Signed_64, Address(Out[1]))
+    End If
+    If Rc != 0
+        Give Crypto_Error.Err_Crypto_Backend
+    End If
+    Give Out
+End Sha256
+
+Block Sha256_Hex Takes
+    Txt : Text
+Produces Text or Crypto_Error
+Declares
+    Digest : Unsigned_8 Array[32]
+    Dummy  : Unsigned_8 = 0
+    Rc     : Signed_32
+Implements
+    If Txt.Length == 0
+        Rc = loom_crypto_sha256(Address(Dummy), 0, Address(Digest[1]))
+    Else
+        Rc = loom_crypto_sha256(Address(Txt[1]), Txt.Length as Signed_64, Address(Digest[1]))
+    End If
+    If Rc != 0
+        Give Crypto_Error.Err_Crypto_Backend
+    End If
+    Give Encoding.Hex_Encode(Digest[1 .. 32])
+End Sha256_Hex
+
+Block Sha512 Takes
+    Data : Unsigned_8 Slice
+Produces Unsigned_8 Array[64] or Crypto_Error
+Declares
+    Out   : Unsigned_8 Array[64]
+    Dummy : Unsigned_8 = 0
+    Rc    : Signed_32
+Implements
+    If Data.Length == 0
+        Rc = loom_crypto_sha512(Address(Dummy), 0, Address(Out[1]))
+    Else
+        Rc = loom_crypto_sha512(Address(Data[1]), Data.Length as Signed_64, Address(Out[1]))
+    End If
+    If Rc != 0
+        Give Crypto_Error.Err_Crypto_Backend
+    End If
+    Give Out
+End Sha512
+
+Block Sha512_Hex Takes
+    Txt : Text
+Produces Text or Crypto_Error
+Declares
+    Digest : Unsigned_8 Array[64]
+    Dummy  : Unsigned_8 = 0
+    Rc     : Signed_32
+Implements
+    If Txt.Length == 0
+        Rc = loom_crypto_sha512(Address(Dummy), 0, Address(Digest[1]))
+    Else
+        Rc = loom_crypto_sha512(Address(Txt[1]), Txt.Length as Signed_64, Address(Digest[1]))
+    End If
+    If Rc != 0
+        Give Crypto_Error.Err_Crypto_Backend
+    End If
+    Give Encoding.Hex_Encode(Digest[1 .. 64])
+End Sha512_Hex
+
+Block Hmac_Sha256 Takes
+    Key  : Unsigned_8 Slice
+    Data : Unsigned_8 Slice
+Produces Unsigned_8 Array[32] or Crypto_Error
+Declares
+    Out   : Unsigned_8 Array[32]
+    Dummy : Unsigned_8 = 0
+    K_Ptr : Unsigned_8 Pointer
+    D_Ptr : Unsigned_8 Pointer
+    Rc    : Signed_32
+Implements
+    If Key.Length == 0
+        K_Ptr = Address(Dummy)
+    Else
+        K_Ptr = Address(Key[1])
+    End If
+    If Data.Length == 0
+        D_Ptr = Address(Dummy)
+    Else
+        D_Ptr = Address(Data[1])
+    End If
+    Rc = loom_crypto_hmac_sha256(K_Ptr, Key.Length as Signed_64, D_Ptr, Data.Length as Signed_64, Address(Out[1]))
+    If Rc != 0
+        Give Crypto_Error.Err_Crypto_Backend
+    End If
+    Give Out
+End Hmac_Sha256
+
+Block Hmac_Sha256_Text Takes
+    Key  : Text
+    Data : Text
+Produces Unsigned_8 Array[32] or Crypto_Error
+Declares
+    Out   : Unsigned_8 Array[32]
+    Dummy : Unsigned_8 = 0
+    K_Ptr : Unsigned_8 Pointer
+    D_Ptr : Unsigned_8 Pointer
+    Rc    : Signed_32
+Implements
+    If Key.Length == 0
+        K_Ptr = Address(Dummy)
+    Else
+        K_Ptr = Address(Key[1])
+    End If
+    If Data.Length == 0
+        D_Ptr = Address(Dummy)
+    Else
+        D_Ptr = Address(Data[1])
+    End If
+    Rc = loom_crypto_hmac_sha256(K_Ptr, Key.Length as Signed_64, D_Ptr, Data.Length as Signed_64, Address(Out[1]))
+    If Rc != 0
+        Give Crypto_Error.Err_Crypto_Backend
+    End If
+    Give Out
+End Hmac_Sha256_Text
+
+Block Constant_Time_Equal_Bytes Takes
+    A : Unsigned_8 Slice
+    B : Unsigned_8 Slice
+Produces Boolean
+Implements
+    If A.Length != B.Length
+        Give False
+    End If
+    If A.Length == 0
+        Give True
+    End If
+    Give loom_crypto_ct_equal(Address(A[1]), Address(B[1]), A.Length as Signed_64) == 1
+End Constant_Time_Equal_Bytes
+
+Block Constant_Time_Equal Takes
+    A : Text
+    B : Text
+Produces Boolean
+Implements
+    If A.Length != B.Length
+        Give False
+    End If
+    If A.Length == 0
+        Give True
+    End If
+    Give loom_crypto_ct_equal(Address(A[1]), Address(B[1]), A.Length as Signed_64) == 1
+End Constant_Time_Equal
+
+Block Random_Bytes Takes
+    Count : Unsigned_64
+Produces Unsigned_8 Vector
+Declares
+    Out : Unsigned_8 Vector = {}
+    Buf : Unsigned_8 Array[256]
+    Rem : Unsigned_64
+    N   : Unsigned_64
+    I   : Unsigned_64
+Implements
+    Rem = Count
+    Loop while Rem > 0
+        If Rem > 256
+            N = 256
+        Else
+            N = Rem
+        End If
+        _ = System_Random(Address(Buf[1]), N as Signed_64)
+        I = 1
+        Loop while I <= N
+            Out.Push(Buf[I])
+            I = I + 1
+        End Loop
+        Rem = Rem - N
+    End Loop
+    Give Out
+End Random_Bytes
+
+Block Random_Hex Takes
+    Byte_Count : Unsigned_64
+Produces Text
+Declares
+    Raw   : Unsigned_8 Vector = {}
+    Empty : Text
+Implements
+    If Byte_Count == 0
+        Give Empty
+    End If
+    Raw = Random_Bytes(Byte_Count)
+    Give Encoding.Hex_Encode(Raw[1 .. Raw.Length])
+End Random_Hex
+
+Block Uuid_V4 Produces Text
+Declares
+    B         : Unsigned_8 Array[16]
+    Hex_Alpha : String = "0123456789abcdef"
+    Out       : Text
+    I         : Unsigned_64 = 1
+    Byte_Val  : Unsigned_8
+Implements
+    _ = System_Random(Address(B[1]), 16)
+    B[7] = (B[7] & 0x0F) | 0x40
+    B[9] = (B[9] & 0x3F) | 0x80
+    Loop while I <= 16
+        If I == 5 Or I == 7 Or I == 9 Or I == 11
+            Out += (45 as Character)
+        End If
+        Byte_Val = B[I]
+        Out += (Hex_Alpha[((Byte_Val LSR 4) & 0x0F) + 1] as Character)
+        Out += (Hex_Alpha[(Byte_Val & 0x0F) + 1] as Character)
+        I = I + 1
+    End Loop
+    Give Out
+End Uuid_V4
+
+Block Jwt_Sign_HS256 Takes
+    Header_Json  : Text
+    Payload_Json : Text
+    Secret       : Text
+Produces Text or Crypto_Error
+Declares
+    H_B64         : Text
+    P_B64         : Text
+    Signing_Input : Text
+    Sig           : Unsigned_8 Array[32]
+    S_B64         : Text
+    Out           : Text
+Implements
+    H_B64 = Encoding.Base64Url_Encode_Text(Header_Json)
+    P_B64 = Encoding.Base64Url_Encode_Text(Payload_Json)
+    Signing_Input += H_B64
+    Signing_Input += "."
+    Signing_Input += P_B64
+    Sig = try Hmac_Sha256_Text(Secret, Signing_Input)
+    S_B64 = Encoding.Base64Url_Encode(Sig[1 .. 32])
+    Out += Signing_Input
+    Out += "."
+    Out += S_B64
+    Give Out
+End Jwt_Sign_HS256
+
+Block Jwt_Verify_HS256 Takes
+    Token  : Text
+    Secret : Text
+Produces Text or Crypto_Error
+Declares
+    I             : Unsigned_64 = 1
+    Dot1          : Unsigned_64 = 0
+    Dot2          : Unsigned_64 = 0
+    Signing_Input : Text
+    Pay_B64       : Text
+    Sig_B64       : Text
+    Expected_Sig  : Unsigned_8 Array[32]
+    Expected_B64  : Text
+    Payload_Bytes : Unsigned_8 Vector = {}
+    Payload_Txt   : Text
+    K             : Unsigned_64 = 1
+Implements
+    Loop while I <= Token.Length
+        If Token[I] == 46
+            If Dot1 == 0
+                Dot1 = I
+            Else If Dot2 == 0
+                Dot2 = I
+            Else
+                Give Crypto_Error.Err_Invalid_Jwt
+            End If
+        End If
+        I = I + 1
+    End Loop
+    If Dot1 == 0 Or Dot2 == 0 Or Dot2 <= Dot1 + 1 Or Dot2 >= Token.Length
+        Give Crypto_Error.Err_Invalid_Jwt
+    End If
+    I = 1
+    Loop while I < Dot2
+        Signing_Input += (Token[I] as Character)
+        I = I + 1
+    End Loop
+    I = Dot1 + 1
+    Loop while I < Dot2
+        Pay_B64 += (Token[I] as Character)
+        I = I + 1
+    End Loop
+    I = Dot2 + 1
+    Loop while I <= Token.Length
+        Sig_B64 += (Token[I] as Character)
+        I = I + 1
+    End Loop
+    Expected_Sig = try Hmac_Sha256_Text(Secret, Signing_Input)
+    Expected_B64 = Encoding.Base64Url_Encode(Expected_Sig[1 .. 32])
+    If Not Constant_Time_Equal(Sig_B64, Expected_B64)
+        Give Crypto_Error.Err_Invalid_Signature
+    End If
+    Payload_Bytes = Encoding.Base64Url_Decode(Pay_B64).On_Error(Ignore)
+    Loop while K <= Payload_Bytes.Length
+        Payload_Txt += (Payload_Bytes[K] as Character)
+        K = K + 1
+    End Loop
+    Give Payload_Txt
+End Jwt_Verify_HS256

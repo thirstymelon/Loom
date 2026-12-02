@@ -4,6 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 /* ---------------------------------------------------------------------------
    Global Runtime Abort Handler & Panic Engine
    --------------------------------------------------------------------------- */
@@ -170,7 +176,32 @@ void* loom_file_open(const char* path, int mode, int* err) {
     else if (mode == 3) cmode = "ab";
     else if (mode == 4) cmode = "r+b";
     else if (mode == 5) cmode = "w+b";
+    else if (mode == 6) cmode = "a+b";
 
+    FILE* f = fopen(path, cmode);
+    if (!f) {
+        if (err) *err = 2; /* OpenFailed */
+        return NULL;
+    }
+    if (err) *err = 0;
+    return f;
+}
+
+void* loom_file_open_mode(const char* path, const char* modestr, int* err) {
+    if (!path) {
+        if (err) *err = 1;
+        return NULL;
+    }
+    const char* cmode = "rb";
+    if (modestr) {
+        if (strcmp(modestr, "w") == 0 || strcmp(modestr, "wb") == 0) cmode = "wb";
+        else if (strcmp(modestr, "a") == 0 || strcmp(modestr, "ab") == 0) cmode = "ab";
+        else if (strcmp(modestr, "r+") == 0 || strcmp(modestr, "r+b") == 0 || strcmp(modestr, "rw") == 0) cmode = "r+b";
+        else if (strcmp(modestr, "w+") == 0 || strcmp(modestr, "w+b") == 0) cmode = "w+b";
+        else if (strcmp(modestr, "a+") == 0 || strcmp(modestr, "a+b") == 0) cmode = "a+b";
+        else if (strcmp(modestr, "r") == 0 || strcmp(modestr, "rb") == 0) cmode = "rb";
+        else cmode = modestr;
+    }
     FILE* f = fopen(path, cmode);
     if (!f) {
         if (err) *err = 2; /* OpenFailed */
@@ -280,6 +311,56 @@ void loom_file_write_newline(void* handle) {
     fflush((FILE*)handle);
 }
 
+int32_t loom_file_seek(void* handle, int64_t offset, int32_t whence) {
+    if (!handle) return -1;
+    int c_whence = SEEK_SET;
+    if (whence == 1) c_whence = SEEK_CUR;
+    else if (whence == 2) c_whence = SEEK_END;
+#if defined(_WIN32)
+    return _fseeki64((FILE*)handle, offset, c_whence) == 0 ? 0 : -1;
+#else
+    return fseeko((FILE*)handle, (off_t)offset, c_whence) == 0 ? 0 : -1;
+#endif
+}
+
+int64_t loom_file_tell(void* handle) {
+    if (!handle) return -1;
+#if defined(_WIN32)
+    return (int64_t)_ftelli64((FILE*)handle);
+#else
+    return (int64_t)ftello((FILE*)handle);
+#endif
+}
+
+int32_t loom_file_truncate(void* handle, int64_t length) {
+    if (!handle) return -1;
+    FILE* f = (FILE*)handle;
+    fflush(f);
+    int64_t target_len = length;
+    if (target_len < 0) {
+#if defined(_WIN32)
+        target_len = (int64_t)_ftelli64(f);
+#else
+        target_len = (int64_t)ftello(f);
+#endif
+        if (target_len < 0) return -1;
+    }
+#if defined(_WIN32)
+    int fd = _fileno(f);
+    if (fd < 0) return -1;
+    return _chsize_s(fd, (__int64)target_len) == 0 ? 0 : -1;
+#else
+    int fd = fileno(f);
+    if (fd < 0) return -1;
+    return ftruncate(fd, (off_t)target_len) == 0 ? 0 : -1;
+#endif
+}
+
+int32_t loom_file_flush(void* handle) {
+    if (!handle) return -1;
+    return fflush((FILE*)handle) == 0 ? 0 : -1;
+}
+
 int loom_file_close(void* handle) {
     if (!handle) return 0;
     return fclose((FILE*)handle);
@@ -311,4 +392,16 @@ uint64_t loom_ipow_u64(uint64_t base, uint64_t exp) {
         exp >>= 1;
     }
     return result;
+}
+
+void __loom_range_trap(int32_t line, int64_t val, int64_t min_v, int64_t max_v) {
+    fprintf(stderr, "loom runtime error: line %d: value %lld is outside declared range %lld..%lld\n",
+            line, (long long)val, (long long)min_v, (long long)max_v);
+    abort();
+}
+
+void __loom_range_trap_f(int32_t line, double val, double min_v, double max_v) {
+    fprintf(stderr, "loom runtime error: line %d: float value %g is outside declared range %g..%g\n",
+            line, val, min_v, max_v);
+    abort();
 }

@@ -261,11 +261,111 @@ class Parser {
         for (auto& s : monoFn.body) substituteStmt(s);
         return monoFn;
     }
+    std::uint64_t nextUniqueTypeId_ = 0;
+
+    std::pair<__int128, double> parseRangeBound(bool isFloat, int line) {
+        bool neg = eat(K::Minus);
+        if (at(K::FloatNumber)) {
+            Token tok = pop();
+            double v = std::stod(tok.text);
+            if (neg) v = -v;
+            if (!isFloat) {
+                throw Error("line " + std::to_string(line) + ": floating-point bound '" + tok.text + "' is invalid for integer range");
+            }
+            return {static_cast<__int128>(v), v};
+        }
+        if (at(K::Number)) {
+            Token tok = pop();
+            __int128 v = static_cast<__int128>(tok.magnitude);
+            if (neg) v = -v;
+            return {v, static_cast<double>(v)};
+        }
+        throw Error("line " + std::to_string(line) + ": expected numeric bound in range min..max");
+    }
+
+    std::uint64_t parseDurationUs(int line) {
+        Token num = expect(K::Number, "expected numeric duration");
+        std::uint64_t val = num.magnitude;
+        if (at(K::Id)) {
+            std::string unit = t().text;
+            for (char& c : unit) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (unit == "ms" || unit == "_ms") {
+                pop();
+                val *= 1000ULL;
+            } else if (unit == "us" || unit == "_us") {
+                pop();
+            } else if (unit == "s" || unit == "_s") {
+                pop();
+                val *= 1000000ULL;
+            }
+        }
+        (void)line;
+        return val;
+    }
+
+    void parseSpawnClauses(Expr& e) {
+        while (at(K::Id)) {
+            std::string kw = t().text;
+            for (char& c : kw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (kw == "on") {
+                pop();
+                auto onTarget = primary();
+                if (onTarget->kind == Expr::Kind::Variable) {
+                    if (onTarget->text == "Core_0") {
+                        onTarget->kind = Expr::Kind::Integer;
+                        onTarget->magnitude = 0;
+                    } else if (onTarget->text == "Core_1") {
+                        onTarget->kind = Expr::Kind::Integer;
+                        onTarget->magnitude = 1;
+                    } else if (onTarget->text == "Core0" || onTarget->text == "Core1" || onTarget->text == "Core_Any") {
+                        throw Error("line " + std::to_string(onTarget->line) + ": invalid core identifier '" + onTarget->text + "'; use 'Core_0' or 'Core_1'");
+                    }
+                }
+                e.arguments.push_back(std::move(onTarget));
+            } else if (kw == "priority") {
+                pop();
+                Token p = expect(K::Number, "expected integer priority after 'Priority'");
+                e.spawnPriority = static_cast<std::uint32_t>(p.magnitude);
+            } else if (kw == "period") {
+                int ln = t().line;
+                pop();
+                e.spawnPeriodUs = parseDurationUs(ln);
+            } else if (kw == "deadline") {
+                int ln = t().line;
+                pop();
+                e.spawnDeadlineUs = parseDurationUs(ln);
+            } else if (kw == "stack") {
+                pop();
+                Token sb = expect(K::Number, "expected stack size in bytes after 'Stack'");
+                e.spawnStackBytes = static_cast<std::uint32_t>(sb.magnitude);
+            } else {
+                break;
+            }
+        }
+    }
+
+    void parseLoopBounds(Stmt& s) {
+        while (at(K::Id)) {
+            std::string kw = t().text;
+            for (char& c : kw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (kw == "min" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Number) {
+                pop();
+                s.loopMinIterations = pop().magnitude;
+            } else if (kw == "max" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Number) {
+                pop();
+                s.loopMaxIterations = pop().magnitude;
+            } else {
+                break;
+            }
+        }
+    }
+
     Type parseTypeRef() {
         bool isVol = false;
         if (eat(K::Volatile)) {
             isVol = true;
         }
+        bool isUniq = eat(K::Unique);
         Type base;
         bool isNullToken = false;
         bool isNullOrNoType = false;
@@ -283,9 +383,6 @@ class Parser {
             } else if (at(K::Id) && (t().text == "Channel" || t().text == "channel")) {
                 pop();
                 base = Type::channelType(Type::nullType());
-            } else if (at(K::Id) && (t().text == "Future" || t().text == "future")) {
-                pop();
-                base = Type::futureType(Type::nullType());
             } else if (eat(K::Block_Pointer) || (at(K::Id) && (t().text == "Block_Pointer" || t().text == "BlockPointer"))) {
                 fail("The 'No_Type' prefix has been removed for non-producing block pointers; declare as 'Block_Pointer(...)' directly");
             } else if (isNullToken) {
@@ -462,6 +559,26 @@ class Parser {
         if (isVol && base.kind == TypeKind::Pointer && base.pointeeType) {
             base.pointeeType->isVolatile = true;
         }
+        if (eat(K::Range)) {
+            int rline = t().line;
+            bool isFl = (base.kind == TypeKind::Float);
+            if (!base.integer() && !isFl) {
+                throw Error("line " + std::to_string(rline) + ": 'range' constraint is only supported on integer and floating-point types");
+            }
+            auto [minI, minF] = parseRangeBound(isFl, rline);
+            expect(K::DotDot, "expected '..' in range min..max");
+            auto [maxI, maxF] = parseRangeBound(isFl, rline);
+            base.hasRange = true;
+            base.rangeIsFloat = isFl;
+            base.rangeMinI = minI;
+            base.rangeMaxI = maxI;
+            base.rangeMinF = minF;
+            base.rangeMaxF = maxF;
+        }
+        if (isUniq) {
+            base.isUnique = true;
+            base.uniqueId = ++nextUniqueTypeId_;
+        }
 
         while (true) {
             if (eat(K::Pointer) || (at(K::Id) && t().text == "Pointer")) {
@@ -531,7 +648,7 @@ class Parser {
                 recordTypes.emplace(ts[i + 2].text, Type::recordType(ts[i + 2].text));
             } else if (ts[i].kind == K::Enum && i + 1 < ts.size() && ts[i + 1].kind == K::Id) {
                 unsigned bits = 32;
-                bool isSigned = false;
+                bool isSigned = true;
                 if (i + 3 < ts.size() && ts[i + 2].kind == K::Colon && ts[i + 3].kind == K::Id) {
                     const std::string& ut = ts[i + 3].text;
                     if (ut == "Signed_8") { bits = 8; isSigned = true; }
@@ -619,15 +736,6 @@ class Parser {
             }
             expect(K::RParen, "expected ')' after Slice(...) arguments");
             base = std::move(e);
-        } else if (x.kind == K::Await || (x.kind == K::Id && (x.text == "Await" || x.text == "await"))) {
-            auto e = make(Expr::Kind::Await, x);
-            if (eat(K::LParen)) {
-                e->left = expression();
-                expect(K::RParen, "expected ')' after expression in Await");
-            } else {
-                e->left = primary();
-            }
-            base = std::move(e);
         } else if (x.kind == K::Channel || (x.kind == K::Id && (x.text == "Channel" || x.text == "Channel_Open" || x.text == "Channel_Create") && at(K::LBracket))) {
             expect(K::LBracket, "expected '[' after Channel");
             Type elem = parseTypeRef();
@@ -655,6 +763,9 @@ class Parser {
         } else if (x.kind == K::Try) {
             auto tryExpr = make(Expr::Kind::Try, x);
             tryExpr->left = expression(8);
+            if (eat(K::Or)) {
+                tryExpr->right = expression(8);
+            }
             base = std::move(tryExpr);
         } else if (x.kind == K::Allocate) {
             expect(K::LParen, "expected '(' after Allocate");
@@ -696,12 +807,19 @@ class Parser {
             auto e = make(Expr::Kind::Spawn, x);
             e->isPrivileged = isPrivileged;
             e->arguments.push_back(std::move(target));
-            if (at(K::Id) && (t().text == "On" || t().text == "on")) {
-                pop();
-                auto onTarget = primary();
-                e->arguments.push_back(std::move(onTarget));
-            }
+            parseSpawnClauses(*e);
             base = std::move(e);
+        } else if (x.kind == K::Wrapping) {
+            expect(K::LParen, "expected '(' after Wrapping");
+            auto inner = expression();
+            expect(K::RParen, "expected ')' after Wrapping expression");
+            std::function<void(Expr&)> markWrap = [&](Expr& node) {
+                node.isWrapping = true;
+                if (node.left) markWrap(*node.left);
+                if (node.right) markWrap(*node.right);
+            };
+            markWrap(*inner);
+            base = std::move(inner);
         } else if (x.kind == K::Join) {
             if (at(K::Id) && (t().text == "Task" || t().text == "task") && pos + 1 < ts.size() && (ts[pos + 1].kind == K::Id || ts[pos + 1].kind == K::LParen)) pop();
             auto task = primary();
@@ -1191,11 +1309,20 @@ class Parser {
         if (eat(K::Give)) {
             s.kind = Stmt::Kind::Give;
             s.expr = expression();
-        } else if (eat(K::Print) || (at(K::Id) && (t().text == "Print" || t().text == "print") && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen)) {
-            if (at(K::Id)) pop();
-            parseWriteStatement(s, "Print");
-        } else if (eat(K::Write)) {
-            parseWriteStatement(s, "Write");
+        } else if (eat(K::Print) || (at(K::Id) && (t().text == "Print" || t().text == "print" || t().text == "Print_Line") && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen)) {
+            std::string pName = "Print";
+            if (at(K::Id)) {
+                if (t().text == "Print_Line") pName = "Print_Line";
+                pop();
+            }
+            parseWriteStatement(s, pName);
+        } else if (eat(K::Write) || (at(K::Id) && (t().text == "Write" || t().text == "write" || t().text == "Write_Line") && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen)) {
+            std::string wName = "Write";
+            if (at(K::Id)) {
+                if (t().text == "Write_Line") wName = "Write_Line";
+                pop();
+            }
+            parseWriteStatement(s, wName);
         } else if (at(K::Id) && t().text == "Write_UART" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
             Token t_uart = pop();
             parseWriteStatement(s, t_uart.text);
@@ -1257,11 +1384,7 @@ class Parser {
             auto e = make(Expr::Kind::Spawn, spawnTok);
             e->isPrivileged = isPrivileged;
             e->arguments.push_back(std::move(target));
-            if (at(K::Id) && (t().text == "On" || t().text == "on")) {
-                pop();
-                auto onTarget = primary();
-                e->arguments.push_back(std::move(onTarget));
-            }
+            parseSpawnClauses(*e);
             s.kind = Stmt::Kind::Call;
             s.expr = std::move(e);
         } else if (at(K::Join)) {
@@ -1594,6 +1717,7 @@ class Parser {
                 s.line = loopTok.line;
                 s.column = loopTok.column;
                 s.length = static_cast<int>(loopTok.length > 0 ? loopTok.length : 1);
+                parseLoopBounds(s);
                 if (eat(K::Until)) {
                     s.until = true;
                     s.expr = expression();
@@ -1794,6 +1918,7 @@ class Parser {
                 s.line = loopTok.line;
                 s.column = loopTok.column;
                 s.length = static_cast<int>(loopTok.length > 0 ? loopTok.length : 1);
+                parseLoopBounds(s);
                 if (eat(K::Until)) {
                     s.until = true;
                     s.expr = expression();
@@ -1944,6 +2069,7 @@ class Parser {
         expect(K::Colon, "expected ':' after '" + n.text + "'");
         bool constant = eat(K::Constant);
         Type typ = parseTypeRef();
+        if (typ.isUnique && typ.uniqueName.empty()) typ.uniqueName = n.text;
         VarDecl value(n.text, std::move(typ), n.line, constant, nullptr, n.sourceIndex, isRef, isMut);
         if (eat(K::Assign)) value.initializer = expression();
         if (constant && !value.initializer)
@@ -2090,13 +2216,17 @@ class Parser {
             }
         };
         parseBlockUses();
+        bool hadTakes = false;
         if (eat(K::Takes)) {
+            hadTakes = true;
             parseList(f.params, {K::Produces, K::Declares, K::Implements, K::Use}, "parameter");
             parseBlockUses();
         }
         newlines();
         parseBlockUses();
+        bool hadProduces = false;
         if (eat(K::Produces)) {
+            hadProduces = true;
             newlines();
             bool hasImplements = false;
             for (size_t look = pos; look < ts.size(); ++look) {
@@ -2139,13 +2269,21 @@ class Parser {
             }
         }
         parseBlockUses();
+        bool hadDeclares = false;
         if (eat(K::Declares)) {
+            hadDeclares = true;
             parseList(f.locals, {K::Implements, K::Use}, "local");
             parseBlockUses();
         }
         parseBlockUses();
-        expect(K::Implements, "expected Implements after operator header");
-        requireLineEnd("Implements");
+        if (hadTakes || hadProduces || hadDeclares) {
+            expect(K::Implements, "expected Implements after operator header");
+            requireLineEnd("Implements");
+        } else {
+            if (eat(K::Implements)) {
+                requireLineEnd("Implements");
+            }
+        }
         f.body = statements(false);
         Token end = expect(K::End, "expected 'End " + opSym + "' to close Operator '" + opSym + "'");
         matchOperatorSymbol(opSym);
@@ -2156,13 +2294,11 @@ class Parser {
         return f;
     }
 
-    Function function(bool isAsync = false, bool isInterrupt = false) {
-        if (!isAsync && eat(K::Async)) isAsync = true;
+    Function function(bool isInterrupt = false) {
         if (!isInterrupt && eat(K::Interrupt)) isInterrupt = true;
         Token b = expect(K::Block, "expected Block");
         Function f;
         f.line = b.line;
-        f.isAsync = isAsync;
         f.isInterrupt = isInterrupt;
         Token name = expectIdentOrWrite("expected function name after Block");
         std::string originalBlockName = name.text;
@@ -2216,13 +2352,17 @@ class Parser {
             }
         };
         parseBlockUses();
+        bool hadTakes = false;
         if (eat(K::Takes)) {
+            hadTakes = true;
             parseList(f.params, {K::Produces, K::Declares, K::Implements, K::Use}, "parameter");
             parseBlockUses();
         }
         newlines();
         parseBlockUses();
+        bool hadProduces = false;
         if (eat(K::Produces)) {
+            hadProduces = true;
             newlines();
             bool hasImplements = false;
             for (size_t look = pos; look < ts.size(); ++look) {
@@ -2268,13 +2408,21 @@ class Parser {
             }
         }
         parseBlockUses();
+        bool hadDeclares = false;
         if (eat(K::Declares)) {
+            hadDeclares = true;
             parseList(f.locals, {K::Implements, K::Use}, "local");
             parseBlockUses();
         }
         parseBlockUses();
-        expect(K::Implements, "expected Implements after function header");
-        requireLineEnd("Implements");
+        if (hadTakes || hadProduces || hadDeclares) {
+            expect(K::Implements, "expected Implements after function header");
+            requireLineEnd("Implements");
+        } else {
+            if (eat(K::Implements)) {
+                requireLineEnd("Implements");
+            }
+        }
         f.body = statements(false);
         Token end = expect(K::End, "expected 'End " + f.name + "' to close Block '" + f.name + "'");
         Token close = expectIdentOrWrite("expected function name after End");
@@ -2328,11 +2476,13 @@ class Parser {
     void enumeration() {
         Token start = expect(K::Enum, "expected Enum declaration");
         Token name = expect(K::Id, "expected enum name");
-        expect(K::Colon, "expected ':' and an underlying integer type after enum name");
-        Token underlyingToken = expect(K::Id, "expected enum underlying type");
-        Type underlying = parseType(underlyingToken.text, underlyingToken.line);
-        if (!underlying.integer())
-            throw Error("line " + std::to_string(underlyingToken.line) + ": enum underlying type must be a fixed-width integer");
+        Type underlying = parseType("Signed_32", start.line);
+        if (eat(K::Colon)) {
+            Token underlyingToken = expect(K::Id, "expected enum underlying type");
+            underlying = parseType(underlyingToken.text, underlyingToken.line);
+            if (!underlying.integer())
+                throw Error("line " + std::to_string(underlyingToken.line) + ": enum underlying type must be a fixed-width integer");
+        }
         bool isDuplicateEnum = std::any_of(enumDeclarations.begin(), enumDeclarations.end(), [&](const EnumDecl& d) {
             return d.name == name.text;
         });
@@ -2366,7 +2516,7 @@ class Parser {
         newlines();
         enumDeclarations.push_back(std::move(decl));
     }
-    void record(bool isPacked = false, bool isTagged = false) {
+    void record(bool isPacked = false, bool isTagged = false, RecordDecl::Endianness endian = RecordDecl::Endianness::Native) {
         Token start = expect(K::Record, "expected Record declaration");
         Token name = expect(K::Id, "expected record name");
         std::vector<std::string> typeParams;
@@ -2392,7 +2542,7 @@ class Parser {
         });
         if (isDuplicateRecord)
             throw Error("line " + std::to_string(name.line) + ": duplicate type '" + name.text + "'");
-        RecordDecl decl{name.text, {}, start.line, start.sourceIndex, isPacked, alignment, typeParams, {}, false, isTagged, parentName};
+        RecordDecl decl{name.text, {}, start.line, start.sourceIndex, isPacked, alignment, typeParams, {}, false, isTagged, parentName, endian};
         requireLineEnd("record header");
         newlines();
         for (const auto& tp : typeParams) currentTypeParams.insert(tp);
@@ -2954,9 +3104,6 @@ class Parser {
                         record();
                     } else if (at(K::Block) && peek().kind == K::Id && peek().text == "Global") {
                         globalBlock();
-                    } else if (at(K::Async)) {
-                        pop();
-                        gm.functions.push_back(function(true));
                     } else {
                         gm.functions.push_back(function());
                     }
@@ -3070,6 +3217,12 @@ class Parser {
                 record(/*isPacked=*/false, /*isTagged=*/true);
                 continue;
             }
+            if (at(K::Big_Endian) || at(K::Little_Endian)) {
+                RecordDecl::Endianness endian = eat(K::Big_Endian) ? RecordDecl::Endianness::Big : (pop(), RecordDecl::Endianness::Little);
+                bool isPack = eat(K::Packed);
+                record(isPack, false, endian);
+                continue;
+            }
             if (at(K::Packed)) {
                 pop();
                 record(/*isPacked=*/true);
@@ -3094,17 +3247,9 @@ class Parser {
                 fs.push_back(operatorBlock());
                 continue;
             }
-            if (at(K::Async)) {
-                pop();
-                Function fn = function(/*isAsync=*/true);
-                if (fn.typeParams.empty()) {
-                    fs.push_back(std::move(fn));
-                }
-                continue;
-            }
             if (at(K::Interrupt)) {
                 pop();
-                Function fn = function(/*isAsync=*/false, /*isInterrupt=*/true);
+                Function fn = function(/*isInterrupt=*/true);
                 if (fn.typeParams.empty()) {
                     fs.push_back(std::move(fn));
                 }

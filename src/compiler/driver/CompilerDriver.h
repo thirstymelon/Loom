@@ -143,14 +143,96 @@ void generateCHeader(const std::string& path, const std::vector<Function>& fs,
 
 
 
+inline std::size_t compilerEditDistance(std::string_view a, std::string_view b) {
+    std::vector<std::size_t> dp(b.size() + 1);
+    for (std::size_t j = 0; j <= b.size(); ++j) dp[j] = j;
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        std::size_t prev = dp[0];
+        dp[0] = i;
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            std::size_t cur = dp[j];
+            if (a[i - 1] == b[j - 1]) dp[j] = prev;
+            else dp[j] = 1 + std::min({prev, dp[j], dp[j - 1]});
+            prev = cur;
+        }
+    }
+    return dp[b.size()];
+}
+
+inline std::string suggestCompilerFlag(std::string_view unknown) {
+    static const char* const kFlags[] = {
+        "--entry", "--object", "--check", "--release", "--size", "-Oz", "-g", "--debug",
+        "--opt-report", "--safety-profile", "--strict-bsp", "--diagnostic-format=json",
+        "--graph-data", "--baremetal", "--test-runner", "--emit-c-header", "--sanitize=",
+        "--target", "--cpu", "--output", "--sdk", "--include", "--help", "--version"
+    };
+    std::string best;
+    std::size_t bestDist = 4;
+    for (const char* f : kFlags) {
+        std::string_view fv(f);
+        std::size_t d = compilerEditDistance(unknown, fv);
+        if (d < bestDist) { bestDist = d; best = std::string(fv); }
+    }
+    return best;
+}
+
+inline void printCompilerHelp(std::ostream& out, bool useColor) {
+    const std::string bold = useColor ? "\033[1m" : "";
+    const std::string cyan = useColor ? "\033[1;36m" : "";
+    const std::string dim  = useColor ? "\033[2m" : "";
+    const std::string rst  = useColor ? "\033[0m" : "";
+    out << bold << cyan << "loomc 1.7.0" << rst << dim << " (LLVM " << LLVM_VERSION_STRING << ") — Loom Native & Embedded Compiler\n\n" << rst
+        << bold << "Usage:\n" << rst
+        << "  loomc <input.loom> [output.ll] [options]\n"
+        << "  loomc --check <input.loom>... [options]\n"
+        << "  loomc --object <input.loom> <output.o> [options]\n"
+        << "  loomc --object --output <output.o> [options] <source.loom>...\n"
+        << "  loomc --graph-data --output <data.tsv> <source.loom>...\n\n"
+        << bold << "Modes:\n" << rst
+        << "  --check                     Type-check and run safety analysis without codegen\n"
+        << "  --entry                     Emit a native C main() entrypoint wrapper\n"
+        << "  --object                    Emit a native/target object file (.o)\n"
+        << "  --output <path>             Output file path (with --object or --graph-data)\n"
+        << "  --graph-data                Emit semantic call/data graph TSV\n"
+        << "  --emit-c-header <path>      Generate C FFI header from Loom exports\n"
+        << "  --test-runner               Generate native test runner harness\n\n"
+        << bold << "Optimization & Codegen:\n" << rst
+        << "  --release                   Enable -O3 optimizations and target CPU tuning\n"
+        << "  --size, -Oz                 Optimize aggressively for minimal binary size\n"
+        << "  -g, --debug                 Emit DWARF source-level debug info\n"
+        << "  --sanitize=<types>          Enable LLVM sanitizers (address, undefined, thread)\n"
+        << "  --opt-report                Print constant folding, vectorization, and bounds report\n"
+        << "  --target <triple>           Override LLVM target triple\n"
+        << "  --cpu <cpu>                 Override target CPU (e.g. cortex-m0plus, apple-m2)\n"
+        << "  --baremetal                 Compile for bare-metal freestanding environment\n\n"
+        << bold << "Safety & Diagnostics:\n" << rst
+        << "  --safety-profile            Enforce strict safety rules (bounded loops, stack, no recursion)\n"
+        << "  --strict-bsp                Run overflow/safety checks on SDK/BSP modules too\n"
+        << "  --diagnostic-format=json    Emit machine-readable JSON diagnostics\n"
+        << "  -I, --include <dir>         Add module search directory\n"
+        << "  --sdk <dir>                 Override SDK include directory\n"
+        << "  -h, --help                  Show this help message\n"
+        << "  -V, --version               Show compiler and LLVM version\n";
+}
+
 inline int compilerMain(int argc, char** argv) {
-    if (argc == 2 && std::string(argv[1]) == "--version") {
-        std::cout << "loomc 1.5.0 (LLVM " << LLVM_VERSION_STRING << ")\n";
+    bool stdoutColor = false;
+#ifndef _WIN32
+    if ((isatty(STDOUT_FILENO) || std::getenv("LOOM_COLOR") != nullptr) && std::getenv("NO_COLOR") == nullptr) stdoutColor = true;
+#endif
+    if (argc == 2 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-V")) {
+        std::cout << "loomc 1.7.0 (LLVM " << LLVM_VERSION_STRING << ")\n";
+        return 0;
+    }
+    if (argc == 2 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
+        printCompilerHelp(std::cout, stdoutColor);
         return 0;
     }
     bool nativeEntry = false, objectOutput = false, release = false, graphData = false;
     bool sizeOpt = false;
     bool optReport = false;
+    bool safetyProfile = false;
+    bool strictBsp = false;
     bool jsonDiagnostics = false;
     bool namedOutput = false;
     bool checkOnly = false;
@@ -173,6 +255,8 @@ inline int compilerMain(int argc, char** argv) {
         else if (arg == "--release") release = true;
         else if (arg == "--size" || arg == "-Oz") { sizeOpt = true; release = true; }
         else if (arg == "--opt-report") optReport = true;
+        else if (arg == "--safety-profile") safetyProfile = true;
+        else if (arg == "--strict-bsp") strictBsp = true;
         else if (arg == "--diagnostic-format=json") jsonDiagnostics = true;
         else if (arg == "--graph-data") graphData = true;
         else if (arg == "--check") checkOnly = true;
@@ -192,10 +276,17 @@ inline int compilerMain(int argc, char** argv) {
 #ifndef _WIN32
             if ((isatty(STDERR_FILENO) || std::getenv("LOOM_COLOR") != nullptr) && std::getenv("NO_COLOR") == nullptr) useColor = true;
 #endif
-            const std::string red = useColor ? "\033[1;31m" : "";
+            const std::string red  = useColor ? "\033[1;31m" : "";
+            const std::string cyan = useColor ? "\033[1;36m" : "";
             const std::string bold = useColor ? "\033[1m" : "";
+            const std::string dim  = useColor ? "\033[2m" : "";
             const std::string reset = useColor ? "\033[0m" : "";
-            std::cerr << red << "loomc: error: " << reset << bold << "unknown option '" << arg << "'" << reset << "\n";
+            std::cerr << red << "error[E0001]" << reset << bold << ": unknown option '" << arg << "'" << reset << "\n";
+            std::string suggestion = suggestCompilerFlag(arg);
+            if (!suggestion.empty()) {
+                std::cerr << cyan << "   = help" << reset << ": did you mean '" << bold << suggestion << reset << "'?\n";
+            }
+            std::cerr << dim << "   = note" << reset << ": run 'loomc --help' to see all supported options\n";
             return 2;
         }
         else inputs.push_back(arg);
@@ -205,11 +296,18 @@ inline int compilerMain(int argc, char** argv) {
     }
     if (inputs.empty() || (!checkOnly && !namedOutput && (inputs.size() > 2 || (objectOutput && inputs.size() != 2))) ||
         (namedOutput && !(objectOutput || graphData)) || (graphData && !namedOutput)) {
-        std::cerr << "usage: loomc <input.loom> [output.ll] [--entry] [--release] [--size] [--opt-report] [--diagnostic-format=json] [-I <dir>] [--sdk <dir>]\n"
-                     "       loomc --check <input.loom> [-I <dir>] [--sdk <dir>]\n"
-                     "       loomc --object <input.loom> <output.o> [--entry] [--release] [--size] [--opt-report] [--diagnostic-format=json] [-I <dir>] [--sdk <dir>]\n"
-                     "       loomc --object --output <output.o> [--entry] [--release] [--size] [--opt-report] [--diagnostic-format=json] [-I <dir>] [--sdk <dir>] <source.loom>...\n"
-                     "       loomc --graph-data --output <data.tsv> <source.loom>...\n";
+        bool useColor = false;
+#ifndef _WIN32
+        if ((isatty(STDERR_FILENO) || std::getenv("LOOM_COLOR") != nullptr) && std::getenv("NO_COLOR") == nullptr) useColor = true;
+#endif
+        const std::string red  = useColor ? "\033[1;31m" : "";
+        const std::string bold = useColor ? "\033[1m" : "";
+        const std::string dim  = useColor ? "\033[2m" : "";
+        const std::string reset = useColor ? "\033[0m" : "";
+        std::cerr << red << "error[E0002]" << reset << bold << ": "
+                  << (inputs.empty() ? "no input files provided" : "invalid combination of arguments") << reset << "\n"
+                  << dim << "   = note" << reset << ": usage: loomc <input.loom> [output.ll] [options]\n"
+                  << dim << "   = note" << reset << ": run 'loomc --help' for all options\n";
         return 2;
     }
     std::vector<std::filesystem::path> sdkIncludeDirs = loom::getSdkIncludeDirs(argv[0], explicitSdkPath);
@@ -246,6 +344,24 @@ inline int compilerMain(int argc, char** argv) {
             };
             for (const auto& sDir : sdkIncludeDirs) autoLoadDir(sDir);
             for (const auto& inDir : includeDirs) autoLoadDir(inDir);
+        } else {
+            auto registerStdlibDir = [&](const std::filesystem::path& dirPath) {
+                std::string dirStr = dirPath.string();
+                if (dirStr.find("stdlib") == std::string::npos) return;
+                std::error_code ec;
+                if (std::filesystem::is_directory(dirPath, ec)) {
+                    for (const auto& entry : std::filesystem::directory_iterator(dirPath, ec)) {
+                        if (entry.is_regular_file(ec) && entry.path().extension() == ".loom") {
+                            std::string stem = loom::lower(entry.path().stem().string());
+                            if (!knownModuleFiles.count(stem)) {
+                                knownModuleFiles[stem] = entry.path().string();
+                            }
+                        }
+                    }
+                }
+            };
+            for (const auto& sDir : sdkIncludeDirs) registerStdlibDir(sDir);
+            for (const auto& inDir : includeDirs) registerStdlibDir(inDir);
         }
         for (const auto& inPath : inputs) {
             std::error_code ec;
@@ -313,11 +429,35 @@ inline int compilerMain(int argc, char** argv) {
                 }
             }
         }
+        std::vector<bool> isAutoStdlib(inputs.size(), false);
         std::size_t qIdx = 0;
         while (qIdx < inputs.size()) {
             std::string path = inputs[qIdx++];
             std::string content = loom::readFile(path);
             sourceTexts.push_back(content);
+            if (!baremetal) {
+                static const char* kStdModules[] = {
+                    "Net", "WSocket", "Json", "Crypto", "Http", "Http2", "Http3",
+                    "Tls", "Dns", "NetAsync", "Hpack", "Qpack", "Quic", "Encoding"
+                };
+                for (const char* sm : kStdModules) {
+                    std::string pat = std::string(sm) + ".";
+                    if (content.find(pat) != std::string::npos) {
+                        std::string smLow = loom::lower(sm);
+                        if (knownModuleFiles.count(smLow)) {
+                            std::string kFile = knownModuleFiles.at(smLow);
+                            std::error_code ec;
+                            std::filesystem::path canonical = std::filesystem::canonical(kFile, ec);
+                            std::string key = ec ? kFile : canonical.string();
+                            if (!loadedFiles.count(key)) {
+                                loadedFiles.insert(key);
+                                inputs.push_back(kFile);
+                                isAutoStdlib.push_back(true);
+                            }
+                        }
+                    }
+                }
+            }
             std::istringstream stream(content);
             std::string line;
             int importLineNo = 0;
@@ -348,6 +488,7 @@ inline int compilerMain(int argc, char** argv) {
                         if (!loadedFiles.count(key)) {
                             loadedFiles.insert(key);
                             inputs.push_back(kFile);
+                            isAutoStdlib.push_back(isAutoStdlib[qIdx - 1]);
                         }
                         continue;
                     }
@@ -441,9 +582,9 @@ inline int compilerMain(int argc, char** argv) {
             }
         }
         std::vector<loom::Token> tokens;
-        for (std::size_t i = 0; i < inputs.size(); ++i) {
-            loom::currentSourceIndex = i;
-            auto sourceTokens = loom::Lexer(sourceTexts[i], i).run();
+        auto lexInput = [&](std::size_t i, std::size_t srcIdx) {
+            loom::currentSourceIndex = srcIdx;
+            auto sourceTokens = loom::Lexer(sourceTexts[i], srcIdx).run();
             std::size_t firstIdx = 0;
             while (firstIdx < sourceTokens.size() && sourceTokens[firstIdx].kind == loom::K::Newline) {
                 ++firstIdx;
@@ -453,14 +594,20 @@ inline int compilerMain(int argc, char** argv) {
             if (firstIdx >= sourceTokens.size() || (!startsModule && !startsGenericModule)) {
                 int errLine = (firstIdx < sourceTokens.size()) ? sourceTokens[firstIdx].line : 1;
                 loom::Error err("line " + std::to_string(errLine) + ": Every Loom file must begin with 'Module <module_name>' at the top of the file");
-                err.span.source = i;
+                err.span.source = srcIdx;
                 err.span.line = errLine;
                 throw err;
             }
             sourceTokens.pop_back();
             tokens.insert(tokens.end(), std::make_move_iterator(sourceTokens.begin()),
                           std::make_move_iterator(sourceTokens.end()));
-            tokens.push_back({loom::K::Newline, "newline", 1, 0, i});
+            tokens.push_back({loom::K::Newline, "newline", 1, 0, srcIdx});
+        };
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            if (i < isAutoStdlib.size() && isAutoStdlib[i]) lexInput(i, 100000 + i);
+        }
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            if (!(i < isAutoStdlib.size() && isAutoStdlib[i])) lexInput(i, i);
         }
         int finalLine = 1;
         for (char ch : sourceTexts.back()) if (ch == '\n') ++finalLine;
@@ -621,6 +768,8 @@ inline int compilerMain(int argc, char** argv) {
             nativeEntry = true;
         }
         loom::Analyzer analyzer(baremetal);
+        analyzer.safetyProfile = safetyProfile;
+        analyzer.strictBsp = strictBsp;
         analyzer.run(functions, globals, enums, records, modules, imports, uses, importAliases);
         if (!emitCHeaderPath.empty()) {
             loom::generateCHeader(emitCHeaderPath, functions, records, enums);

@@ -17,8 +17,9 @@ function registerLspProviders(context, client, vscode, semanticLegend) {
   const lspRange = r => new vscode.Range(lspPosition(r.start), lspPosition(r.end));
   const location = value => new vscode.Location(vscode.Uri.parse(value.uri || value.targetUri), lspRange(value.range || value.targetSelectionRange || value.targetRange));
   const request = (method, params, token) => client.request(method, params, token);
+  const LANG_SELECTOR = ['loom', 'lasm'];
   context.subscriptions.push(
-    vscode.languages.registerCompletionItemProvider('loom', {
+    vscode.languages.registerCompletionItemProvider(LANG_SELECTOR, {
       async provideCompletionItems(document, pos, token) {
         const text = document.getText();
         const items = [];
@@ -86,23 +87,23 @@ function registerLspProviders(context, client, vscode, semanticLegend) {
         return items;
       }
     }),
-    vscode.languages.registerDocumentSymbolProvider('loom', {
+    vscode.languages.registerDocumentSymbolProvider(LANG_SELECTOR, {
       async provideDocumentSymbols(document, token) {
         const symbols = await request('textDocument/documentSymbol', { textDocument: td(document) }, token);
         const convert = symbol => { const item = new vscode.DocumentSymbol(symbol.name, symbol.detail || '', symbol.kind, lspRange(symbol.range), lspRange(symbol.selectionRange || symbol.range)); item.children = (symbol.children || []).map(convert); return item; };
         return (symbols || []).map(convert);
       }
     }),
-    vscode.languages.registerHoverProvider('loom', {
+    vscode.languages.registerHoverProvider(LANG_SELECTOR, {
       async provideHover(document, pos, token) { const result = await request('textDocument/hover', { textDocument: td(document), position: position(pos) }, token); if (!result) return; const contents = result.contents?.value || result.contents; return new vscode.Hover(contents, result.range && lspRange(result.range)); }
     }),
-    vscode.languages.registerDefinitionProvider('loom', {
+    vscode.languages.registerDefinitionProvider(LANG_SELECTOR, {
       async provideDefinition(document, pos, token) { const result = await request('textDocument/definition', { textDocument: td(document), position: position(pos) }, token); return Array.isArray(result) ? result.map(location) : result && location(result); }
     }),
-    vscode.languages.registerReferenceProvider('loom', {
+    vscode.languages.registerReferenceProvider(LANG_SELECTOR, {
       async provideReferences(document, pos, options, token) { const result = await request('textDocument/references', { textDocument: td(document), position: position(pos), context: { includeDeclaration: options.includeDeclaration } }, token); return (result || []).map(location); }
     }),
-    vscode.languages.registerRenameProvider('loom', {
+    vscode.languages.registerRenameProvider(LANG_SELECTOR, {
       async prepareRename(document, pos, token) { const result = await request('textDocument/prepareRename', { textDocument: td(document), position: position(pos) }, token); return result?.range ? { ...result, range: lspRange(result.range) } : result && lspRange(result); },
       async provideRenameEdits(document, pos, newName, token) {
         const result = await request('textDocument/rename', { textDocument: td(document), position: position(pos), newName }, token);
@@ -113,10 +114,10 @@ function registerLspProviders(context, client, vscode, semanticLegend) {
         return edit;
       }
     }),
-    vscode.languages.registerWorkspaceSymbolProvider('loom', {
+    vscode.languages.registerWorkspaceSymbolProvider(LANG_SELECTOR, {
       async provideWorkspaceSymbols(query, token) { const result = await request('workspace/symbol', { query }, token); return (result || []).map(s => new vscode.SymbolInformation(s.name, s.kind, s.containerName || '', location(s.location))); }
     }),
-    vscode.languages.registerDocumentSemanticTokensProvider('loom', {
+    vscode.languages.registerDocumentSemanticTokensProvider(LANG_SELECTOR, {
       async provideDocumentSemanticTokens(document, token) {
         const result = await request('textDocument/semanticTokens/full', { textDocument: td(document) }, token);
         const builder = new vscode.SemanticTokensBuilder(semanticLegend); let line = 0, character = 0;
@@ -128,13 +129,13 @@ function registerLspProviders(context, client, vscode, semanticLegend) {
         return builder.build();
       }
     }, semanticLegend),
-    vscode.languages.registerSignatureHelpProvider('loom', {
+    vscode.languages.registerSignatureHelpProvider(LANG_SELECTOR, {
       async provideSignatureHelp(document, pos, token) { const result = await request('textDocument/signatureHelp', { textDocument: td(document), position: position(pos) }, token); if (!result) return; const markdown = value => value && typeof value === 'object' ? (value.value || '') : value; const help = new vscode.SignatureHelp(); help.signatures = (result.signatures || []).map(s => { const info = new vscode.SignatureInformation(s.label, markdown(s.documentation)); info.parameters = (s.parameters || []).map(p => new vscode.ParameterInformation(p.label, markdown(p.documentation))); return info; }); help.activeSignature = result.activeSignature || 0; help.activeParameter = result.activeParameter || 0; return help; }
     }, '(', ','),
-    vscode.languages.registerCodeActionsProvider('loom', {
+    vscode.languages.registerCodeActionsProvider(LANG_SELECTOR, {
       provideCodeActions(document, range, context, token) { return request('textDocument/codeAction', { textDocument: td(document), range: { start: position(range.start), end: position(range.end) }, context: { diagnostics: context.diagnostics || [] } }, token); }
     }),
-    vscode.languages.registerDocumentHighlightProvider('loom', {
+    vscode.languages.registerDocumentHighlightProvider(LANG_SELECTOR, {
       async provideDocumentHighlights(document, pos, token) { const items = await request('textDocument/documentHighlight', { textDocument: td(document), position: position(pos) }, token); return (items || []).map(item => new vscode.DocumentHighlight(lspRange(item.range), item.kind)); }
     })
   );
@@ -262,7 +263,11 @@ function activate(context) {
     const root = findWorkspaceRoot(document);
     if (root) {
       try {
-        const text = fs.readFileSync(path.join(root, 'config.toml'), 'utf8');
+        let text = '';
+        for (const fname of ['loom.toml', 'config.toml']) {
+          const p = path.join(root, fname);
+          if (fs.existsSync(p)) { text = fs.readFileSync(p, 'utf8'); break; }
+        }
         let section = '';
         let target = '';
         let cpu = '';
@@ -278,17 +283,19 @@ function activate(context) {
           if (section === 'build' && key === 'cpu') cpu = entry[2].toLowerCase();
           if (section === 'toolchain' && (key === 'name' || key === 'toolchain')) selected = entry[2].toLowerCase();
         }
-        if (selected === 'native' || selected === 'rp2040') return selected;
-        if (target.includes('thumbv6m') || cpu.includes('cortex-m0plus')) return 'rp2040';
+        if (selected === 'rp2040' || target.includes('thumbv6m') || cpu.includes('cortex-m0plus')) return 'rp2040';
+        if (selected === 'loom-lasm') return 'loom-lasm';
+        if (selected === 'native') return 'native';
       } catch (_) {}
     }
-    return defaultToolchainKind();
+    return 'native';
   }
 
   function compilerPath(document) {
     const configured = vscode.workspace.getConfiguration('loom').get('compilerPath', '').trim();
     if (configured) return configured;
     const kind = projectToolchainKind(document);
+    const kinds = [kind, 'native'];
     const candidates = [];
     // Prefer compiler binaries shipped with the opened project or its parent
     // Loom checkout. This keeps the editor on the same compiler build used by
@@ -304,11 +311,24 @@ function activate(context) {
         current = parent;
       }
     }
-    candidates.push('/usr/local/bin/loomc', '/opt/homebrew/bin/loomc', '/usr/bin/loomc');
-    if (process.env.HOME) candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', kind, 'bin', 'loomc'));
-    for (const prefix of ['/usr/local/share/loom/toolchains', '/usr/share/loom/toolchains', '/opt/loom/toolchains']) {
-      candidates.push(path.join(prefix, kind, 'bin', 'loomc'));
+    if (process.env.HOME) {
+      if (kind === 'rp2040') {
+        candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc-rp2040'));
+        candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', 'rp2040', 'bin', 'loomc-rp2040'));
+      }
+      for (const k of kinds) {
+        candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', k, 'bin', 'loomc'));
+        candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', k, 'bin', 'loomc-native'));
+      }
+      candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc'));
+      candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc-native'));
     }
+    for (const prefix of ['/usr/local/share/loom/toolchains', '/usr/share/loom/toolchains', '/opt/loom/toolchains']) {
+      for (const k of kinds) {
+        candidates.push(path.join(prefix, k, 'bin', 'loomc'));
+      }
+    }
+    candidates.push('/usr/local/bin/loomc', '/opt/homebrew/bin/loomc', '/usr/bin/loomc');
     if (context.extensionPath) candidates.push(path.resolve(context.extensionPath, '..', 'bin', 'loomc'));
     for (const candidate of candidates) {
       try { if (fs.statSync(candidate).isFile()) return candidate; } catch (_) {}
@@ -408,9 +428,20 @@ function activate(context) {
     const configured = vscode.workspace.getConfiguration('loom').get('toolPath', '').trim();
     if (configured) return configured;
     const selectedCompiler = compilerPath(vscode.window.activeTextEditor?.document);
-    const candidates = ['/usr/local/bin/loom', '/opt/homebrew/bin/loom', '/usr/bin/loom', path.join(root, 'bin', 'loom'), path.join(root, 'loom'), path.join(root, '.build', 'loom')];
+    const candidates = [];
+    if (process.env.HOME) {
+      candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loom'));
+      candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', 'native', 'bin', 'loom'));
+      candidates.push(path.join(process.env.HOME, '.loom', 'bin', 'loom'));
+    }
+    if (root) {
+      candidates.push(path.join(root, '.build', 'loom'));
+      candidates.push(path.join(root, 'build', 'loom'));
+      candidates.push(path.join(root, 'bin', 'loom'));
+      candidates.push(path.join(root, 'loom'));
+    }
+    candidates.push('/usr/local/bin/loom', '/opt/homebrew/bin/loom', '/usr/bin/loom');
     if (selectedCompiler) candidates.push(path.join(path.dirname(selectedCompiler), 'loom'));
-    if (process.env.HOME) candidates.push(path.join(process.env.HOME, '.loom', 'bin', 'loom'));
     let current = root;
     for (let depth = 0; depth < 6; depth++) {
       candidates.push(path.join(current, 'bin', 'loom'));
@@ -519,7 +550,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.workspace.onDidCloseTextDocument(doc => { lspDiagnostics.delete(doc.uri); }),
     vscode.commands.registerCommand('loom.showOutput', () => output.show(true)),
-    vscode.commands.registerCommand('loom.checkFile', () => { const ed = vscode.window.activeTextEditor; if (ed?.document.languageId === 'loom') return check(ed.document); }),
+    vscode.commands.registerCommand('loom.checkFile', () => { const ed = vscode.window.activeTextEditor; if (ed?.document.languageId === 'loom' || ed?.document.languageId === 'lasm') return check(ed.document); }),
     vscode.commands.registerCommand('loom.setCompilerPath', async () => {
       const pick = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, canSelectMany: false, openLabel: 'Select loomc' });
       if (pick?.[0]) await vscode.workspace.getConfiguration('loom').update('compilerPath', pick[0].fsPath, vscode.ConfigurationTarget.Workspace);
@@ -547,7 +578,7 @@ function activate(context) {
     vscode.commands.registerCommand('loom.switchToolchain', async () => {
       const root = findWorkspaceRoot(vscode.window.activeTextEditor?.document);
       const executable = root ? loomToolPath(root) : 'loom';
-      const pick = await vscode.window.showQuickPick(['rp2040', 'native'], {
+      const pick = await vscode.window.showQuickPick(['native', 'loom-lasm', 'rp2040'], {
         placeHolder: 'Select toolchain to activate with loom use'
       });
       if (pick) {
@@ -592,7 +623,7 @@ function activate(context) {
           const isElse = /^(else\b|else\s*:)/i.test(raw);
           const isWhen = /^when\b/i.test(raw);
           const isDefault = /^default\s*:/i.test(raw);
-          const isEndGeneral = /^end\s+[a-z_][a-z0-9_]*\s*$/i.test(raw) && !isEndIf && !isEndLoop && !isEndMatch && !isEndEnsure;
+          const isEndGeneral = /^end(\s+[a-z_][a-z0-9_]*)?(\s*(#|\/\/).*)?$/i.test(raw) && !isEndIf && !isEndLoop && !isEndMatch && !isEndEnsure;
 
           const closesEnsure = ensureDepth > 0 && /^\}/.test(raw);
           let lineDepth = 0;
@@ -627,7 +658,7 @@ function activate(context) {
             blockHasInlineImplements = /\bimplements\b/i.test(raw);
             blockHasInlineTakes = /\btakes\b/i.test(raw);
             currentSection = blockHasInlineTakes ? 'takes' : (blockHasInlineImplements ? 'implements' : '');
-          } else if (/^(record|enum|extern\s+block)\b/i.test(raw)) {
+          } else if (/^((tagged\s+|packed\s+)?record|enum|extern\s+block)\b/i.test(raw)) {
             lineDepth = 0;
             inType = true;
             inBlock = false;

@@ -148,8 +148,6 @@ enum class K {
     Channel,
     Mutex,
     Atomic,
-    Async,
-    Await,
     Lock,
     Interrupt,
     Unsafe,
@@ -161,6 +159,11 @@ enum class K {
     Generic,
     Tagged,
     Inherits,
+    Range,
+    Unique,
+    Wrapping,
+    Big_Endian,
+    Little_Endian,
     Unsupported
 };
 struct Token {

@@ -1,0 +1,148 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Loom-LASM",
+  "scopeName": "source.lasm",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#registers"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#labels"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.lasm",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.lasm",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.lasm",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.block.lasm",
+          "match": "\\b(Low_Level\\s+Block|Block|Bitfield|Vector_Table|Repeat|End\\s+Block|End\\s+Bitfield|End\\s+Vector_Table|End\\s+Repeat|End\\s+Registers|End\\s+Loop|End\\s+If|End\\s+Constant|End\\s+Data|End\\s+Bss|End)\\b"
+        },
+        {
+          "name": "keyword.control.section.lasm",
+          "match": "\\b(Preserve|Register|Registers|Implements|Extern|Constant|Data|Bss|Align)\\b"
+        },
+        {
+          "name": "keyword.other.modifier.lasm",
+          "match": "\\b(Architecture|ARM64|ARM|Thumb|Cortex_M0Plus|RP2040|x86_64|x86_32|x86_16|RISCV64|ABI|SysV|Interrupt|Naked|Export|Section|Symbol|Pinned|No_Spill|Max_Instructions|Constant_Time|MMIO|Scratch|Secret|As|as|Volatile|volatile)\\b"
+        },
+        {
+          "name": "keyword.control.flow.lasm",
+          "match": "\\b(Give|Return|Call|Tail_Call|Branch|Loop|If|Else|Skip|Exit|Syscall|Svc|Eret|Sret|Mret|Iretq|Cli|Sti|Nop|Wfi|Wfe|Sev|Yield|Halt|Entry)\\b"
+        },
+        {
+          "name": "keyword.operator.memory.lasm",
+          "match": "\\b(Load|Store|Load_Volatile|Store_Volatile|Load_Acquire|Store_Release|Cas|Atomic_Add|Barrier_DMB|Barrier_DSB|Barrier_ISB|MFence|LFence|SFence|Read_SysReg|Write_SysReg|Read_Msr|Write_Msr|Tlb_Invalidate|Sfence_Vma|Cache_Clean|Invlpg|Lgdt|Lidt|Ltr|Stride|Address|Raw)\\b"
+        },
+        {
+          "name": "support.function.intrinsic.lasm",
+          "match": "\\b(Count_Leading_Zeros|Pop_Count|Byte_Swap|Rotate_Right|Fma|Crc32|Select|Port_In_8|Port_In_16|Port_In_32|Port_Out_8|Port_Out_16|Port_Out_32)\\b"
+        }
+      ]
+    },
+    "registers": {
+      "patterns": [
+        {
+          "name": "variable.language.register.64bit.arm64.lasm",
+          "match": "\\b(X(?:[0-2]?[0-9]|30)|SP|LR|XZR|RAX|RBX|RCX|RDX|RSI|RDI|RBP|RSP|R(?:[89]|1[0-5]))\\b"
+        },
+        {
+          "name": "variable.language.register.32bit.arm64.lasm",
+          "match": "\\b(W(?:[0-2]?[0-9]|30)|WZR|R(?:[0-9]|1[0-5])|EAX|EBX|ECX|EDX|ESI|EDI|EBP|ESP|A[0-7]|T[0-6]|S(?:[0-9]|1[0-1]))\\b"
+        },
+        {
+          "name": "variable.language.register.simd.lasm",
+          "match": "\\b([VQDS](?:[0-2]?[0-9]|3[01])|XMM(?:[0-9]|1[0-5]))\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "entity.name.type.primitive.lasm",
+          "match": "\\b(Signed_8|Signed_16|Signed_32|Signed_64|Unsigned_8|Unsigned_16|Unsigned_32|Unsigned_64|Float_32|Float_64|Float_32x4|Float_64x2|Unsigned_8x16|Unsigned_32x4|Unsigned_64x2|Signed_32x4|Boolean|Pointer)\\b"
+        }
+      ]
+    },
+    "labels": {
+      "patterns": [
+        {
+          "name": "entity.name.label.lasm",
+          "match": "@[A-Za-z0-9_]+:"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.lasm",
+          "match": "\\b0x[0-9a-fA-F]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.lasm",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.lasm",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.lasm",
+          "match": "[+\\-*/%]"
+        },
+        {
+          "name": "keyword.operator.comparison.lasm",
+          "match": "(==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.bitwise.lasm",
+          "match": "(&|\\||\\^|~|<<|>>)"
+        }
+      ]
+    }
+  }
+}

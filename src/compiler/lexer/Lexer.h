@@ -145,10 +145,6 @@ class Lexer {
                                                                  {"Mod", K::Mod},
                                                                  {"Operator", K::Operator},
                                                                  {"operator", K::Operator},
-                                                                 {"Async", K::Async},
-                                                                 {"async", K::Async},
-                                                                 {"Await", K::Await},
-                                                                 {"await", K::Await},
                                                                  {"Lock", K::Lock},
                                                                  {"lock", K::Lock},
                                                                  {"Interrupt", K::Interrupt},
@@ -170,7 +166,17 @@ class Lexer {
                                                                  {"Tagged", K::Tagged},
                                                                  {"tagged", K::Tagged},
                                                                  {"Inherits", K::Inherits},
-                                                                 {"inherits", K::Inherits}};
+                                                                 {"inherits", K::Inherits},
+                                                                 {"Range", K::Range},
+                                                                 {"range", K::Range},
+                                                                 {"Unique", K::Unique},
+                                                                 {"unique", K::Unique},
+                                                                 {"Wrapping", K::Wrapping},
+                                                                 {"wrapping", K::Wrapping},
+                                                                 {"Big_Endian", K::Big_Endian},
+                                                                 {"big_endian", K::Big_Endian},
+                                                                 {"Little_Endian", K::Little_Endian},
+                                                                 {"little_endian", K::Little_Endian}};
         auto i = words.find(s);
         return i == words.end() ? K::Id : i->second;
     }

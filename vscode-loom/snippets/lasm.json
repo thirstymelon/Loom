@@ -1,0 +1,153 @@
+{
+  "Low_Level Block Export": {
+    "prefix": "low_level_block",
+    "body": [
+      "Low_Level Block ${1:Name} Architecture ARM64 Export",
+      "Registers",
+      "    ${2:X0 as Input : Unsigned_64}",
+      "Implements",
+      "    ${0:# Instructions}",
+      "    Return",
+      "End ${1:Name}"
+    ],
+    "description": "Exported ARM64 Low_Level Block in Loom-LASM"
+  },
+  "Low_Level Block Internal": {
+    "prefix": "low_level_block_internal",
+    "body": [
+      "Low_Level Block ${1:Name} Architecture ARM64",
+      "Registers",
+      "    ${2:X0 as Value : Unsigned_64}",
+      "Implements",
+      "    ${0}",
+      "    Return",
+      "End ${1:Name}"
+    ],
+    "description": "Internal ARM64 Low_Level Block in Loom-LASM"
+  },
+  "Pinned Register": {
+    "prefix": "pinned_reg",
+    "body": [
+      "${1:X0} as ${2:RegName} : ${3:Unsigned_64}"
+    ],
+    "description": "Permanently bind an ARM64 CPU register to a variable name"
+  },
+  "Volatile Hardware Register": {
+    "prefix": "volatile_reg",
+    "body": [
+      "${1:X0} as ${2:Uart_Rx} : Volatile ${3:Unsigned_32}"
+    ],
+    "description": "Volatile hardware/MMIO register binding"
+  },
+  "Load Memory": {
+    "prefix": "load",
+    "body": [
+      "Load ${1:Dest_Reg}, ${2:Source_Addr}"
+    ],
+    "description": "Load memory into an ARM64 register"
+  },
+  "Store Memory": {
+    "prefix": "store",
+    "body": [
+      "Store ${1:Source_Reg}, ${2:Dest_Addr}"
+    ],
+    "description": "Store register value into memory"
+  },
+  "Load Volatile MMIO": {
+    "prefix": "load_volatile",
+    "body": [
+      "Load_Volatile ${1:Dest_Reg}, ${2:Source_Addr}"
+    ],
+    "description": "Volatile MMIO load operation with memory fence"
+  },
+  "Store Volatile MMIO": {
+    "prefix": "store_volatile",
+    "body": [
+      "Store_Volatile ${1:Source_Reg}, ${2:Dest_Addr}"
+    ],
+    "description": "Volatile MMIO store operation with memory fence"
+  },
+  "LASM Loop": {
+    "prefix": "loop_lasm",
+    "body": [
+      "Loop",
+      "    ${0}",
+      "End Loop"
+    ],
+    "description": "Hardware-efficient assembly loop block"
+  },
+  "LASM Branch If": {
+    "prefix": "if_lasm",
+    "body": [
+      "If ${1:X0} == ${2:0}",
+      "    ${0}",
+      "End If"
+    ],
+    "description": "Conditional branch using ARM64 comparison"
+  },
+  "LASM Main Routine": {
+    "prefix": "lasm_main",
+    "body": [
+      "Low_Level Block Main Architecture ARM64 Export",
+      "Registers",
+      "    X0 as Exit_Code : Unsigned_64",
+      "Implements",
+      "    Exit_Code = 0",
+      "    Return Exit_Code",
+      "End Main"
+    ],
+    "description": "Main entrypoint procedure for Loom-LASM"
+  },
+  "LASM SIMD FMA": {
+    "prefix": "lasm_simd_fma",
+    "body": [
+      "Low_Level Block ${1:Simd_Kernel} Architecture ARM64 Export",
+      "Registers",
+      "    V0 as A : Float_32x4",
+      "    V1 as B : Float_32x4",
+      "    V2 as C : Float_32x4",
+      "    V3 as Out : Float_32x4",
+      "Implements",
+      "    Out = Fma(A, B, C)",
+      "    Give Out",
+      "End ${1:Simd_Kernel}"
+    ],
+    "description": "SIMD Float_32x4 FMA kernel in Loom-LASM"
+  },
+  "LASM Memory Barrier": {
+    "prefix": "lasm_barrier",
+    "body": [
+      "Barrier_${1|DMB,DSB,ISB|}"
+    ],
+    "description": "ARM64 memory/instruction synchronization barrier"
+  },
+  "LASM Constant Section": {
+    "prefix": "lasm_constant",
+    "body": [
+      "Constant ${1:Table_Name} Align ${2:4}",
+      "    ${0:0x00, 0x01}",
+      "End Constant"
+    ],
+    "description": "Read-only Constant data section in Loom-LASM"
+  },
+  "LASM Bitfield & MMIO Block": {
+    "prefix": "lasm_bitfield_block",
+    "body": [
+      "Bitfield ${1:UART_CR_Layout}",
+      "    ${2:Enable} : [0]",
+      "    ${3:Tx_En}  : [8]",
+      "End Bitfield",
+      "",
+      "Block ${4:Init_Uart}",
+      "Preserve",
+      "    X19",
+      "No_Spill",
+      "Registers",
+      "    X0 as ${5:UART_CR} : Volatile MMIO ${1:UART_CR_Layout}",
+      "Implements",
+      "    ${5:UART_CR}.${3:Tx_En} = 1",
+      "End ${4:Init_Uart}"
+    ],
+    "description": "Bitfield layout with MMIO Block and Preserve section"
+  }
+}
