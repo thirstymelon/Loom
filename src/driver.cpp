@@ -1614,7 +1614,7 @@ void installFromRegistry(const std::string& kind, const std::string& name, const
 
     auto packages = readRegistry();
     for (const auto& p : packages) {
-        if (p.kind == kind && toLower(p.name) == lowerName && p.platform == platform && (version.empty() || p.version == version)) {
+        if (p.kind == kind && toLower(p.name) == lowerName && (p.platform == platform || p.platform == "any") && (version.empty() || p.version == version)) {
             installArchive(p);
             return;
         }
