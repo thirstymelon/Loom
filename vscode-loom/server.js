@@ -151,6 +151,7 @@ function detectToolchainKind(root) {
         if (section === 'build' && key === 'cpu') cpu = entry[2].toLowerCase();
         if (section === 'toolchain' && (key === 'name' || key === 'toolchain')) selected = entry[2].toLowerCase();
       }
+      if (selected === 'stm32f411' || selected === 'stm_hal' || target.includes('thumbv7em') || cpu.includes('cortex-m4')) return 'stm32f411';
       if (selected === 'rp2040' || target.includes('thumbv6m') || cpu.includes('cortex-m0plus')) return 'rp2040';
       if (selected === 'uno' || target.includes('avr') || cpu.includes('atmega328')) return 'uno';
       if (selected === 'esp32' || target.includes('esp') || target.includes('xtensa') || cpu.includes('esp32')) return 'esp32';
@@ -163,18 +164,25 @@ function detectToolchainKind(root) {
 
 function findToolchainBspFiles(kind) {
   if (!process.env.HOME) return [];
-  const targetMap = { uno: 'avr', esp32: 'esp32', rp2040: 'rp2040' };
+  const targetMap = { uno: 'avr', esp32: 'esp32', rp2040: 'rp2040', stm32f411: 'stm32f411' };
   const bspTarget = targetMap[kind];
   if (!bspTarget) return [];
-  const bspDir = path.join(process.env.HOME, '.loom', 'toolchains', kind, 'sdk', 'targets', bspTarget, 'bsp');
+  const targetDir = path.join(process.env.HOME, '.loom', 'toolchains', kind, 'sdk', 'targets', bspTarget);
+  const bspDir = path.join(targetDir, 'bsp');
+  const files = [];
   try {
-    if (!fs.existsSync(bspDir)) return [];
-    return fs.readdirSync(bspDir)
-      .filter(f => f.endsWith('.loom'))
-      .map(f => path.join(bspDir, f));
-  } catch (_) {
-    return [];
-  }
+    if (fs.existsSync(bspDir)) {
+      for (const f of fs.readdirSync(bspDir)) {
+        if (f.endsWith('.loom')) files.push(path.join(bspDir, f));
+      }
+    }
+    if (fs.existsSync(targetDir)) {
+      for (const f of fs.readdirSync(targetDir)) {
+        if (f.endsWith('.loom')) files.push(path.join(targetDir, f));
+      }
+    }
+  } catch (_) {}
+  return files;
 }
 
 function findCompiler(root) {
@@ -644,7 +652,7 @@ async function checkDocument(uri, requestId) {
     await addLasmModuleBindings(root, workspace, requestId, `check:${uri}`);
     const projectRoot = findProjectRoot(file, root);
     const tcKind = detectToolchainKind(projectRoot);
-    const isBaremetal = tcKind === 'uno' || tcKind === 'esp32' || tcKind === 'rp2040';
+    const isBaremetal = tcKind === 'uno' || tcKind === 'esp32' || tcKind === 'rp2040' || tcKind === 'stm32f411';
     const bspFiles = findToolchainBspFiles(tcKind);
     const bspFileSet = new Set(bspFiles.map(f => path.resolve(f)));
     const includeFlags = [];

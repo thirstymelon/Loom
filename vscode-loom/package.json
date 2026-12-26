@@ -227,15 +227,20 @@
         {
           "id": "loom-audit",
           "title": "Loom Safety Audit",
-          "icon": "$(shield)"
+          "icon": "./icons/Loom_Logo.png"
         }
       ]
     },
     "views": {
       "loom-audit": [
         {
+          "type": "webview",
+          "id": "loom.safetyAuditDashboardView",
+          "name": "Safety Audit Report"
+        },
+        {
           "id": "loom.safetyAuditView",
-          "name": "Safety & Pre-Compile Findings"
+          "name": "Findings by Severity"
         }
       ]
     },

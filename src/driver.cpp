@@ -3891,6 +3891,22 @@ void runProject(const fs::path& configFile, const char* argv0, bool release, boo
         uf2.replace_extension(".uf2");
         fs::path elf = workspacePath(root, config.targetDir, "build.target-dir") / config.executable;
         if (elf.extension() != ".elf") elf += ".elf";
+        fs::path bin = elf;
+        bin.replace_extension(".bin");
+
+        const bool isStm32Run = (config.toolchain == "stm32f411" || config.toolchain == "stm_hal" ||
+                                 config.target.find("thumbv7em") != std::string::npos);
+        if (isStm32Run) {
+            std::cout << "\n" << col.bold << col.yellow << "Bare-metal STM32F411CEU6 firmware generated: " << col.reset
+                      << col.bold << elf.lexically_relative(root).generic_string() << col.reset
+                      << " (" << bin.lexically_relative(root).generic_string() << ")\n\n"
+                      << col.bold << col.cyan << "Flashing instructions for STM32F411CEU6 (Black Pill):\n" << col.reset
+                      << "  1. Connect ST-Link V2 (SWD) or hold BOOT0 + tap NRST for USB DFU mode.\n"
+                      << "  2. ST-Link: 'st-flash write " << bin.lexically_relative(root).generic_string() << " 0x08000000'\n"
+                      << "     or DFU:  'dfu-util -a 0 -s 0x08000000:leave -D " << bin.lexically_relative(root).generic_string() << "'\n"
+                      << "  3. The board will reset and run your Loom firmware!\n" << std::flush;
+            return;
+        }
 
         std::string picoToolPath;
         for (const auto& cand : {fs::path("/usr/local/bin/picotool"), fs::path("/opt/homebrew/bin/picotool"), fs::path("picotool")}) {
@@ -4669,23 +4685,43 @@ void formatProject(const std::vector<std::string>& targets, bool checkOnly) {
 
 void runTests(const fs::path& configFile, const char* argv0, const std::vector<std::string>& files,
               const std::string& cliToolchain, bool verbose) {
-    (void)configFile;
-    (void)cliToolchain;
     const Colors col = Colors::detect(false);
+    std::error_code ec;
+    fs::path projectRoot = (!configFile.empty() && fs::exists(configFile, ec))
+                               ? fs::absolute(configFile, ec).parent_path()
+                               : fs::current_path(ec);
+    std::string cfgText;
+    if (!configFile.empty() && fs::exists(configFile, ec)) {
+        std::ifstream ifs(configFile);
+        if (ifs) cfgText.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
+    const bool isEmbedded = (cliToolchain == "stm32f411" || cliToolchain == "rp2040" || cliToolchain == "esp32" ||
+                             cfgText.find("stm32f411") != std::string::npos ||
+                             cfgText.find("rp2040") != std::string::npos ||
+                             cfgText.find("thumbv7em") != std::string::npos ||
+                             cfgText.find("thumbv6m") != std::string::npos ||
+                             cfgText.find("baremetal = true") != std::string::npos);
+
     std::cout << col.bold << "Running Loom tests...\n" << col.reset;
 
     std::vector<fs::path> testPaths;
     if (!files.empty()) {
         for (const auto& f : files) testPaths.push_back(fs::path(f));
     } else {
-        std::error_code ec;
-        if (fs::exists("tests", ec)) {
-            for (const auto& e : fs::recursive_directory_iterator("tests", ec)) {
+        fs::path testsDir = projectRoot / "tests";
+        fs::path srcDir = projectRoot / "src";
+        if (fs::exists(testsDir, ec)) {
+            for (const auto& e : fs::recursive_directory_iterator(testsDir, ec)) {
                 if (e.path().extension() == ".loom") testPaths.push_back(e.path());
             }
         }
-        if (testPaths.empty() && fs::exists("src", ec)) {
-            for (const auto& e : fs::recursive_directory_iterator("src", ec)) {
+        if (testPaths.empty() && isEmbedded) {
+            std::cout << col.yellow << "Embedded project detected (no host tests/ directory). "
+                      << "Run 'loom build' to verify firmware compilation.\n" << col.reset;
+            return;
+        }
+        if (testPaths.empty() && fs::exists(srcDir, ec)) {
+            for (const auto& e : fs::recursive_directory_iterator(srcDir, ec)) {
                 if (e.path().extension() == ".loom") testPaths.push_back(e.path());
             }
         }

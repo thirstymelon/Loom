@@ -11,7 +11,7 @@ const source = [
   '  Deref(Ptr) = Result',
   '  Allocate(Buffer)',
   '  Spawn(Worker)',
-  '  Loop while Running',
+  '  Loop',
   '    Unsafe',
   '      Trust("reviewed-by-team")',
   '    End Unsafe',

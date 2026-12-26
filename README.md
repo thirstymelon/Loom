@@ -61,6 +61,23 @@ Loom bridges the gap between C and modern high-level languages. It pairs fixed-w
 
 ## What's New in v2.0.0
 
+### Language & Compiler
+- **Strict Keyword Operators** — Lowercase logical keywords (`and`, `or`, `not`) and uppercase bitwise keywords (`AND`, `OR`, `NOT`, `XOR`); legacy bitwise symbols (`&`, `|`, `^`, `~`) and mixed-case logical keywords (`And`, `Or`, `Not`) are rejected with actionable diagnostics.
+- **Simplified Imports & Lowercase `as`** — `Use` / `Use Import` is removed in favor of `Import <Module>` (including Ada-style hierarchical modules like `Hal.I2c.Sensors.BME280` matching lowercase filenames) and `Import <Module> as <Alias>`. Casts use lowercase `as`.
+- **BSP `<expr>` String Interpolation** — `<expr>` interpolation (including `:x`, `:f`, etc.) works in both standalone and dot-notation `Write_Str`, `Write`, `Write_Line`, `Print`, and `Print_Line` calls.
+- **Path-Sensitive Z3 Formal Verification (`with Formal_Verification`)** — Fixed `If / Else If / Else` SSA branch merging in `VCGen.h` with guarded implications and `z3::ite`.
+- **Qualified Single-Field Record Literals & Smarter Diagnostics** — Qualified single-field integer records (such as `LED : Gpio.Pin = 45`) now resolve cleanly; real mismatches include contextual hints (`Gpio.From_Pin(<pin>)`, `as <Type>`), and bitwise diagnostics print canonical `'AND'`, `'OR'`, `'XOR'`.
+- **Inline `LASM { ... }` Lexing** — Assembly mnemonics inside `LASM { ... }` blocks no longer trigger Loom keyword-casing errors.
+
+### Embedded Toolchains & BSP Parity
+- **RP2040 / Pico (`loomc-rp2040` v2.0.0)** — Unified onto `Loom/src` with **Z3 (`LOOM_HAS_Z3=1`)**, **24/24** BSP modules passing `--check` (including `Math.loom` `Power` rename and migrated `Flash.loom`), `Usb_Cdc.Serial` dot-notation API, and baremetal object verification.
+- **STM32F411CEU6 (`loomc-stm32f411` v2.0.0)** — **Z3 (`LOOM_HAS_Z3=1`)** enabled, **17/17** BSP modules passing `--check`, multi-byte `I2c` transfers, `Dma` ID helpers, `Usb_Cdc.Serial.Init`, `Gpio.Pull.Bus_Keep`, and full ELF/BIN verification.
+- **ESP32 (`Loom-ESP` v2.0.0)** — Z3 linking wired in `CMakeLists.txt`, shared BSP API parity, `Uart.Write_Str` cast fix, and formal verification proof test passing.
+
+### Interactive VS Code Safety Audit Sidebar (`Loom-2.0.0.vsix`)
+- Live **Safety Audit Report** `WebviewViewProvider` docked directly in the **Loom Safety Audit** Activity Bar sidebar so code and audit findings stay visible side by side.
+- Live inline pre-compilation diagnostics (`LOOM2001`–`LOOM2009`) merged with `loomc --check` & Z3 errors, one-click **Quick Fixes**, severity/standard filtering (`ISO 26262`, `DO-178C / DO-333`, `IEC 62304`, `IEC 61508`), click-to-jump navigation, live status bar health indicator, and JSON/Markdown export.
+
 ### Networking, WebSockets & Auth
 - **RAII Socket Stack** — Handle-based TCP, UDP, TLS, DNS, and non-blocking event polling with automatic resource cleanup.
 - **RFC 6455 WebSockets (`WSocket`)** — Server upgrade handshake, client handshake, text/binary framing, Ping/Pong heartbeats, and clean connection teardown.

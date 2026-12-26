@@ -312,7 +312,7 @@ function activate(context) {
     for (const file of candidates) {
       try {
         const value = fs.readFileSync(file, 'utf8').trim().toLowerCase();
-        if (value === 'native' || value === 'rp2040') return value;
+        if (value === 'native' || value === 'rp2040' || value === 'stm32f411' || value === 'esp32' || value === 'loom-lasm') return value;
       } catch (_) {}
     }
     return 'native';
@@ -342,6 +342,7 @@ function activate(context) {
           if (section === 'build' && key === 'cpu') cpu = entry[2].toLowerCase();
           if (section === 'toolchain' && (key === 'name' || key === 'toolchain')) selected = entry[2].toLowerCase();
         }
+        if (selected === 'stm32f411' || selected === 'stm_hal' || target.includes('thumbv7em') || cpu.includes('cortex-m4')) return 'stm32f411';
         if (selected === 'esp32' || target.includes('xtensa-esp32') || target.includes('riscv32-esp') || cpu.startsWith('esp32')) return 'esp32';
         if (selected === 'rp2040' || target.includes('thumbv6m') || cpu.includes('cortex-m0plus')) return 'rp2040';
         if (selected === 'loom-lasm') return 'loom-lasm';
@@ -372,6 +373,10 @@ function activate(context) {
       }
     }
     if (process.env.HOME) {
+      if (kind === 'stm32f411') {
+        candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc-stm32f411'));
+        candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', 'stm32f411', 'bin', 'loomc-stm32f411'));
+      }
       if (kind === 'rp2040') {
         candidates.push(path.join(process.env.HOME, '.local', 'bin', 'loomc-rp2040'));
         candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', 'rp2040', 'bin', 'loomc-rp2040'));
@@ -873,7 +878,12 @@ document.getElementById('refresh').onclick=()=>{document.getElementById('summary
         if (m) pkgName = m[1];
       } catch {}
       const binPath = path.join(root, 'target', process.platform === 'win32' ? `${pkgName}.exe` : pkgName);
+      const elfPath = path.join(root, 'target', `${pkgName}.elf`);
       if (!fs.existsSync(binPath)) {
+        if (fs.existsSync(elfPath)) {
+          vscode.window.showInformationMessage(`Embedded firmware ready at ${elfPath}. Host LLDB cannot run bare-metal ARM binaries directly — use Flash or attach ST-Link / OpenOCD / picotool.`);
+          return;
+        }
         vscode.window.showErrorMessage(`Loom Debug: binary not found at ${binPath}.`);
         return;
       }
@@ -934,7 +944,7 @@ document.getElementById('refresh').onclick=()=>{document.getElementById('summary
     vscode.commands.registerCommand('loom.switchToolchain', async () => {
       const root = findWorkspaceRoot(vscode.window.activeTextEditor?.document);
       const executable = root ? loomToolPath(root) : 'loom';
-      const pick = await vscode.window.showQuickPick(['native', 'loom-lasm', 'rp2040', 'esp32'], {
+      const pick = await vscode.window.showQuickPick(['native', 'loom-lasm', 'rp2040', 'stm32f411', 'esp32'], {
         placeHolder: 'Select toolchain to activate with loom use'
       });
       if (pick) {
@@ -1086,16 +1096,93 @@ document.getElementById('refresh').onclick=()=>{document.getElementById('summary
     auditStatusItem.show();
     context.subscriptions.push(auditStatusItem);
   }
+  const SKIP_DIRS = new Set(['target', 'build', '.git', 'node_modules', '.loom-cache', 'out', 'dist']);
+  const walkLoomFiles = (dir, out, limit = 200) => {
+    if (out.length >= limit) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (out.length >= limit) return;
+      if (ent.isDirectory()) {
+        if (!SKIP_DIRS.has(ent.name)) walkLoomFiles(path.join(dir, ent.name), out, limit);
+      } else if (ent.isFile() && /\.(loom|lasm)$/i.test(ent.name)) {
+        out.push(path.join(dir, ent.name));
+      }
+    }
+  };
+  const readProjectMeta = () => {
+    const folders = vscode.workspace.workspaceFolders || [];
+    for (const folder of folders) {
+      const cfgPath = path.join(folder.uri.fsPath, 'config.toml');
+      if (!fs.existsSync(cfgPath)) continue;
+      try {
+        const raw = fs.readFileSync(cfgPath, 'utf8');
+        const pick = key => (new RegExp(`^\\s*${key}\\s*=\\s*"([^"]+)"`, 'm').exec(raw) || [])[1] || '';
+        return {
+          name: pick('name') || path.basename(folder.uri.fsPath),
+          version: pick('version') || '2.0.0',
+          target: pick('target') || 'native',
+          toolchain: (raw.match(/\[toolchain\][\s\S]*?name\s*=\s*"([^"]+)"/) || [])[1] || 'native'
+        };
+      } catch { /* ignore */ }
+    }
+    return { name: folders[0]?.name || 'Workspace', version: '2.0.0', target: 'native', toolchain: 'native' };
+  };
+  const readBuildArtifactMeta = () => {
+    for (const folder of vscode.workspace.workspaceFolders || []) {
+      const targetDir = path.join(folder.uri.fsPath, 'target');
+      if (!fs.existsSync(targetDir)) continue;
+      let entries = [];
+      try { entries = fs.readdirSync(targetDir); } catch { continue; }
+      const elf = entries.find(e => e.endsWith('.elf') || e.endsWith('.bin') || e.endsWith('.uf2'));
+      if (!elf) continue;
+      try {
+        const st = fs.statSync(path.join(targetDir, elf));
+        const kb = (st.size / 1024).toFixed(1);
+        return { name: elf, sizeLabel: `${kb} KB` };
+      } catch { /* ignore */ }
+    }
+    return null;
+  };
+  const openExactRange = async (file, line1, col1, endLine1, endCol1) => {
+    if (!file) return;
+    const uri = vscode.Uri.file(file);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const ed = await vscode.window.showTextDocument(doc, vscode.ViewColumn?.One ?? 1);
+    const sLine = Math.max(0, (line1 || 1) - 1);
+    const sCol = Math.max(0, (col1 || 1) - 1);
+    const eLine = Math.max(sLine, (endLine1 || line1 || 1) - 1);
+    const eCol = Math.max(sLine === eLine ? sCol : 0, (endCol1 || col1 || 1) - 1);
+    const range = new vscode.Range(new vscode.Position(sLine, sCol), new vscode.Position(eLine, eCol));
+    ed.selection = new vscode.Selection(range.start, range.end);
+    ed.revealRange(range, vscode.TextEditorRevealType?.InCenter ?? 2);
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand('loom.openFinding', (file, line1, col1, endLine1, endCol1) =>
+      openExactRange(file, line1, col1, endLine1, endCol1)
+    )
+  );
   const collectWorkspaceAudit = () => {
     const sources = [];
     const seen = new Set();
     for (const doc of vscode.workspace.textDocuments || []) {
-      if (doc && doc.languageId === 'loom' && doc.uri?.fsPath && !seen.has(doc.uri.fsPath)) {
+      if (doc && (doc.languageId === 'loom' || doc.languageId === 'lasm') && doc.uri?.fsPath && !seen.has(doc.uri.fsPath)) {
         seen.add(doc.uri.fsPath);
         sources.push({ file: doc.uri.fsPath, text: doc.getText() });
       }
     }
+    for (const folder of vscode.workspace.workspaceFolders || []) {
+      const files = [];
+      walkLoomFiles(folder.uri.fsPath, files);
+      for (const file of files) {
+        if (seen.has(file)) continue;
+        seen.add(file);
+        try { sources.push({ file, text: fs.readFileSync(file, 'utf8') }); } catch { /* skip unreadable */ }
+      }
+    }
     lastAuditReport = makeSafetyReport(sources);
+    lastAuditReport.project = readProjectMeta();
+    lastAuditReport.artifact = readBuildArtifactMeta();
     if (auditStatusItem) {
       const e = lastAuditReport.severityCounts?.error ?? 0;
       const w = lastAuditReport.severityCounts?.warning ?? 0;
@@ -1104,6 +1191,8 @@ document.getElementById('refresh').onclick=()=>{document.getElementById('summary
     if (auditEmitter) auditEmitter.fire();
     return lastAuditReport;
   };
+  // Populate immediately on activation so the sidebar is never empty
+  collectWorkspaceAudit();
   if (typeof vscode.window.registerTreeDataProvider === 'function') {
     context.subscriptions.push(vscode.window.registerTreeDataProvider('loom.safetyAuditView', {
       onDidChangeTreeData: auditEmitter ? auditEmitter.event : undefined,
@@ -1120,47 +1209,99 @@ document.getElementById('refresh').onclick=()=>{document.getElementById('summary
         return (lastAuditReport.findings || [])
           .filter(f => (f.severity || 'info') === element.__sev)
           .slice(0, 100)
-          .map(f => ({
-            label: `${f.ruleId || f.category}: ${f.title || f.message}`,
-            description: `${path.basename(f.file)}:${(f.range?.start?.line ?? 0) + 1}`,
-            command: {
-              command: 'vscode.open',
-              title: 'Open Finding',
-              arguments: [vscode.Uri.file(f.file)]
-            }
-          }));
+          .map(f => {
+            const sl = (f.range?.start?.line ?? 0) + 1;
+            const sc = (f.range?.start?.character ?? 0) + 1;
+            const el = (f.range?.end?.line ?? f.range?.start?.line ?? 0) + 1;
+            const ec = (f.range?.end?.character ?? (f.range?.start?.character ?? 0) + 1) + 1;
+            return {
+              label: `${f.ruleId || f.category}: ${f.title || f.message}`,
+              description: `${path.basename(f.file)}:${sl}:${sc}`,
+              command: {
+                command: 'loom.openFinding',
+                title: 'Open Finding',
+                arguments: [f.file, sl, sc, el, ec]
+              }
+            };
+          });
       }
     }));
   }
+  // Wire Sidebar WebviewViewProvider so users see code and Safety Audit side by side
+  let auditWebviewView = null;
+  let auditDebounceTimer = null;
+  const refreshAuditSidebar = () => {
+    const rep = collectWorkspaceAudit();
+    if (auditWebviewView) auditWebviewView.webview.html = renderAuditDashboardHtml(rep);
+  };
+  const handleAuditMessage = async (msg, webview) => {
+    if (msg?.type === 'runCommand' && msg.command) {
+      await vscode.commands.executeCommand(msg.command);
+    } else if (msg?.type === 'refresh') {
+      webview.html = renderAuditDashboardHtml(collectWorkspaceAudit());
+    } else if (msg?.type === 'openLocation' && msg.file) {
+      await openExactRange(msg.file, msg.line, msg.col, msg.endLine, msg.endCol);
+    } else if (msg?.type === 'applyFix' && msg.file && typeof msg.replacement === 'string') {
+      const uri = vscode.Uri.file(msg.file);
+      const edit = new vscode.WorkspaceEdit();
+      const sLine = Math.max(0, (msg.line || 1) - 1);
+      const sCol = Math.max(0, (msg.col || 1) - 1);
+      const eLine = Math.max(sLine, (msg.endLine || msg.line || 1) - 1);
+      const eCol = Math.max(sLine === eLine ? sCol : 0, (msg.endCol || msg.col || 1) - 1);
+      edit.replace(uri, new vscode.Range(new vscode.Position(sLine, sCol), new vscode.Position(eLine, eCol)), msg.replacement);
+      await vscode.workspace.applyEdit(edit);
+      refreshAuditSidebar();
+    } else if (msg?.type === 'exportJson') {
+      const out = path.join(os.tmpdir(), 'loom-safety-audit.json');
+      fs.writeFileSync(out, JSON.stringify(lastAuditReport, null, 2));
+      vscode.window.showInformationMessage(`Exported Loom Safety Audit JSON to ${out}`);
+    } else if (msg?.type === 'exportMd') {
+      const out = path.join(os.tmpdir(), 'loom-safety-audit.md');
+      fs.writeFileSync(out, toMarkdownReport(lastAuditReport));
+      vscode.window.showInformationMessage(`Exported Loom Safety Audit Markdown to ${out}`);
+    }
+  };
+  if (typeof vscode.workspace.onDidChangeTextDocument === 'function') {
+    context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(ev => {
+      if (ev?.document && (ev.document.languageId === 'loom' || ev.document.languageId === 'lasm')) {
+        if (auditDebounceTimer) clearTimeout(auditDebounceTimer);
+        auditDebounceTimer = setTimeout(() => refreshAuditSidebar(), 450);
+      }
+    }));
+  }
+  if (typeof vscode.window.registerWebviewViewProvider === 'function') {
+    context.subscriptions.push(vscode.window.registerWebviewViewProvider('loom.safetyAuditDashboardView', {
+      resolveWebviewView(webviewView) {
+        auditWebviewView = webviewView;
+        webviewView.webview.options = { enableScripts: true };
+        webviewView.webview.html = renderAuditDashboardHtml(collectWorkspaceAudit());
+        webviewView.webview.onDidReceiveMessage(msg => handleAuditMessage(msg, webviewView.webview));
+      }
+    }));
+  }
+  if (typeof vscode.workspace.onDidSaveTextDocument === 'function') {
+    context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(() => refreshAuditSidebar()));
+  }
+  if (typeof vscode.window.onDidChangeActiveTextEditor === 'function') {
+    context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => refreshAuditSidebar()));
+  }
   context.subscriptions.push(
     vscode.commands.registerCommand('loom.openSafetyDashboard', () => {
-      const rep = collectWorkspaceAudit();
-      const panel = vscode.window.createWebviewPanel(
-        'loomSafetyDashboard',
-        'Loom Safety Audit Dashboard',
-        vscode.ViewColumn?.One ?? 1,
-        { enableScripts: true }
-      );
-      panel.webview.html = renderAuditDashboardHtml(rep);
-      panel.webview.onDidReceiveMessage(async msg => {
-        if (msg?.type === 'refresh') {
-          panel.webview.html = renderAuditDashboardHtml(collectWorkspaceAudit());
-        } else if (msg?.type === 'openLocation' && msg.file) {
-          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(msg.file));
-          const ed = await vscode.window.showTextDocument(doc);
-          const pos = new vscode.Position(Math.max(0, (msg.line || 1) - 1), Math.max(0, (msg.col || 1) - 1));
-          ed.selection = new vscode.Selection(pos, pos);
-          ed.revealRange(new vscode.Range(pos, pos));
-        } else if (msg?.type === 'exportJson') {
-          const out = path.join(os.tmpdir(), 'loom-safety-audit.json');
-          fs.writeFileSync(out, JSON.stringify(lastAuditReport, null, 2));
-          vscode.window.showInformationMessage(`Exported Loom Safety Audit JSON to ${out}`);
-        } else if (msg?.type === 'exportMd') {
-          const out = path.join(os.tmpdir(), 'loom-safety-audit.md');
-          fs.writeFileSync(out, toMarkdownReport(lastAuditReport));
-          vscode.window.showInformationMessage(`Exported Loom Safety Audit Markdown to ${out}`);
-        }
-      });
+      refreshAuditSidebar();
+      if (typeof vscode.commands.executeCommand === 'function') {
+        vscode.commands.executeCommand('workbench.view.extension.loom-audit');
+      }
+      if (!auditWebviewView) {
+        const rep = collectWorkspaceAudit();
+        const panel = vscode.window.createWebviewPanel(
+          'loomSafetyDashboard',
+          'Loom Safety Audit Dashboard',
+          vscode.ViewColumn?.Beside ?? 2,
+          { enableScripts: true }
+        );
+        panel.webview.html = renderAuditDashboardHtml(rep);
+        panel.webview.onDidReceiveMessage(msg => handleAuditMessage(msg, panel.webview));
+      }
     }),
     vscode.commands.registerCommand('loom.exportSafetyMarkdown', () => {
       const rep = collectWorkspaceAudit();

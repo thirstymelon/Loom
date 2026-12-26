@@ -604,9 +604,31 @@ private:
             case Expr::Kind::Integer:
                 if (expected && expected->kind == TypeKind::Record) {
                     auto recIt = recordFieldTypes.find(expected->name);
+                    if (recIt == recordFieldTypes.end()) {
+                        std::string lowName = lower(expected->name);
+                        for (auto it = recordFieldTypes.begin(); it != recordFieldTypes.end(); ++it) {
+                            if (lower(it->first) == lowName) { recIt = it; break; }
+                        }
+                    }
+                    if (recIt == recordFieldTypes.end()) {
+                        auto dot = expected->name.rfind('.');
+                        if (dot != std::string::npos) {
+                            std::string shortLow = lower(expected->name.substr(dot + 1));
+                            for (auto it = recordFieldTypes.begin(); it != recordFieldTypes.end(); ++it) {
+                                if (lower(it->first) == shortLow) { recIt = it; break; }
+                            }
+                        }
+                    }
                     if (recIt != recordFieldTypes.end() && recIt->second.size() == 1) {
                         Type fieldType = recIt->second.begin()->second;
                         if (fieldType.integer() && fits(e.magnitude, fieldType)) {
+                            result = *expected;
+                            break;
+                        }
+                    } else if (recIt == recordFieldTypes.end()) {
+                        std::string lowExp = lower(expected->name);
+                        if ((lowExp == "gpio.pin" || lowExp == "pwm.pin" || lowExp == "adc.pin" || lowExp == "pin") &&
+                            fits(e.magnitude, Type::unsignedInt(32))) {
                             result = *expected;
                             break;
                         }
@@ -746,7 +768,9 @@ private:
                 bool isSdkBspFile = false;
                 if (fileModules.count(currentSourceIndex)) {
                     const std::string modLow = lower(fileModules.at(currentSourceIndex));
-                    isSdkBspFile = (modLow == "rp2040" || modLow == "gpio" || modLow == "time" || modLow == "usb_cdc" ||
+                    isSdkBspFile = (modLow == "rp2040" || modLow == "stm32f411" || modLow == "stm32" || modLow == "esp32" ||
+                                    modLow == "scheduler_kernel" || modLow == "usb_cdc_rt" ||
+                                    modLow == "gpio" || modLow == "time" || modLow == "usb_cdc" ||
                                     modLow == "uart" || modLow == "spi" || modLow == "i2c" || modLow == "pwm" ||
                                     modLow == "adc" || modLow == "dma" || modLow == "watchdog" || modLow == "rtc" ||
                                     modLow == "multicore" || modLow == "sync" || modLow == "sio" || modLow == "interp" ||
@@ -3083,17 +3107,45 @@ private:
                 result = *expected;
             } else if (expected->kind == TypeKind::Record && result.integer()) {
                 auto rfIt = recordFieldTypes.find(expected->name);
+                if (rfIt == recordFieldTypes.end()) {
+                    std::string lowName = lower(expected->name);
+                    for (auto it = recordFieldTypes.begin(); it != recordFieldTypes.end(); ++it) {
+                        if (lower(it->first) == lowName) { rfIt = it; break; }
+                    }
+                }
+                if (rfIt == recordFieldTypes.end()) {
+                    auto dot = expected->name.rfind('.');
+                    if (dot != std::string::npos) {
+                        std::string shortName = expected->name.substr(dot + 1);
+                        rfIt = recordFieldTypes.find(shortName);
+                        if (rfIt == recordFieldTypes.end()) {
+                            std::string lowShort = lower(shortName);
+                            for (auto it = recordFieldTypes.begin(); it != recordFieldTypes.end(); ++it) {
+                                if (lower(it->first) == lowShort) { rfIt = it; break; }
+                            }
+                        }
+                    }
+                }
                 if (rfIt != recordFieldTypes.end() && rfIt->second.size() == 1 && rfIt->second.begin()->second.integer()) {
                     result = *expected;
                 } else {
+                    std::string hint;
+                    if (expected->name.find(".Pin") != std::string::npos) {
+                        std::string mod = expected->name.substr(0, expected->name.rfind('.'));
+                        hint = "; construct it with '" + mod + ".From_Pin(<pin>)'";
+                    }
                     throw Error("line " + std::to_string(e.line) + ": expected " + typeName(*expected) + ", found " +
-                                typeName(result));
+                                typeName(result) + hint);
                 }
             } else if (result.kind == TypeKind::Text && expected->kind == TypeKind::String) {
                 result = *expected;
             } else {
+                std::string hint;
+                if (expected->numeric() && result.numeric()) {
+                    hint = "; add an explicit cast with 'as " + typeName(*expected) + "'";
+                }
                 throw Error("line " + std::to_string(e.line) + ": expected " + typeName(*expected) + ", found " +
-                            typeName(result));
+                            typeName(result) + hint);
             }
         }
         expressionTypes[&e] = result;

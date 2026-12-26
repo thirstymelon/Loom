@@ -70,11 +70,22 @@ function scanSource(file, text) {
     const raw = lines[line];
     const content = maskStringsAndComments(raw);
     for (const rule of RULES) {
+      // Skip bounded loops (Loop While / Loop Until) for execution-bounds cues
+      if (rule.category === 'execution' && /^\s*Loop\s+(?:While|Until)\b/i.test(content)) {
+        continue;
+      }
       rule.pattern.lastIndex = 0;
       let match;
       while ((match = rule.pattern.exec(content))) {
         const start = match.index;
         const end = start + Math.max(1, match[0].length);
+        // Skip arithmetic operators intentionally wrapped in Wrapping(...) or Saturating(...)
+        if (rule.category === 'arithmetic') {
+          const before = content.slice(0, start);
+          if (/\b(?:Wrapping|Saturating)\s*\([^)]*$/i.test(before)) {
+            continue;
+          }
+        }
         findings.push({
           id: `${file}:${line}:${start}:${rule.category}:${match[0]}`,
           category: rule.category,

@@ -2,15 +2,16 @@
 Module Math
 
 Block Global
-    Declares
-        PI     : Constant Float_64 = 3.14159265358979323846
-        TAU    : Constant Float_64 = 6.28318530717958647692
-        HALF_PI: Constant Float_64 = 1.57079632679489661923
-        E      : Constant Float_64 = 2.71828182845904523536
-        LN2    : Constant Float_64 = 0.69314718055994530942
+Declares
+    PI      : Constant Float_64 = 3.14159265358979323846
+    TAU     : Constant Float_64 = 6.28318530717958647692
+    HALF_PI : Constant Float_64 = 1.57079632679489661923
+    E       : Constant Float_64 = 2.71828182845904523536
+    LN2     : Constant Float_64 = 0.69314718055994530942
 End Global
 
-Block Abs_I64 Takes
+Block Abs_I64
+Takes
     X : Signed_64
 Produces Signed_64
 Implements
@@ -20,7 +21,8 @@ Implements
     Give X
 End Abs_I64
 
-Block Min_I64 Takes
+Block Min_I64
+Takes
     A : Signed_64
     B : Signed_64
 Produces Signed_64
@@ -31,7 +33,8 @@ Implements
     Give B
 End Min_I64
 
-Block Max_I64 Takes
+Block Max_I64
+Takes
     A : Signed_64
     B : Signed_64
 Produces Signed_64
@@ -42,7 +45,8 @@ Implements
     Give B
 End Max_I64
 
-Block Clamp_I64 Takes
+Block Clamp_I64
+Takes
     X  : Signed_64
     Lo : Signed_64
     Hi : Signed_64
@@ -57,17 +61,19 @@ Implements
     Give X
 End Clamp_I64
 
-Block Abs Takes
+Block Abs
+Takes
     X : Float_64
 Produces Float_64
 Implements
     If X < 0.0
-        Give -X
+        Give -Xf
     End If
     Give X
 End Abs
 
-Block Min Takes
+Block Min
+Takes
     A : Float_64
     B : Float_64
 Produces Float_64
@@ -78,7 +84,8 @@ Implements
     Give B
 End Min
 
-Block Max Takes
+Block Max
+Takes
     A : Float_64
     B : Float_64
 Produces Float_64
@@ -89,7 +96,8 @@ Implements
     Give B
 End Max
 
-Block Clamp Takes
+Block Clamp
+Takes
     X  : Float_64
     Lo : Float_64
     Hi : Float_64
@@ -104,7 +112,8 @@ Implements
     Give X
 End Clamp
 
-Block Floor Takes
+Block Floor
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -119,7 +128,8 @@ Implements
     Give F
 End Floor
 
-Block Ceil Takes
+Block Ceil
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -134,7 +144,8 @@ Implements
     Give F
 End Ceil
 
-Block Round Takes
+Block Round
+Takes
     X : Float_64
 Produces Float_64
 Implements
@@ -144,7 +155,8 @@ Implements
     Give Ceil(X - 0.5)
 End Round
 
-Block Sqrt Takes
+Block Sqrt
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -165,7 +177,8 @@ Implements
     Give G
 End Sqrt
 
-Block Exp Takes
+Block Exp
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -205,7 +218,8 @@ Implements
     Give Sum
 End Exp
 
-Block Ln Takes
+Block Ln
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -240,7 +254,8 @@ Implements
     Give ((2.0 as Float_64) * Sum) + ((K as Float_64) * LN2)
 End Ln
 
-Block Pow Takes
+Block Power
+Takes
     Base : Float_64
     ExpV : Float_64
 Produces Float_64
@@ -252,9 +267,10 @@ Implements
         Give 0.0
     End If
     Give Exp(ExpV * Ln(Base))
-End Pow
+End Power
 
-Block Sin Takes
+Block Sin
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -284,14 +300,16 @@ Implements
     Give Sum
 End Sin
 
-Block Cos Takes
+Block Cos
+Takes
     X : Float_64
 Produces Float_64
 Implements
     Give Sin(X + HALF_PI)
 End Cos
 
-Block Tan Takes
+Block Tan
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -304,7 +322,8 @@ Implements
     Give Sin(X) / C
 End Tan
 
-Block Atan Takes
+Block Atan
+Takes
     X : Float_64
 Produces Float_64
 Declares
@@ -336,7 +355,8 @@ Implements
     Give Res
 End Atan
 
-Block Atan2 Takes
+Block Atan2
+Takes
     Y : Float_64
     X : Float_64
 Produces Float_64

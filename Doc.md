@@ -263,7 +263,7 @@ Loom supports `Ranged` and other special Types for strict bounds and limits chec
 
 In Loom, integer `+`, `-`, `*`, and `/` are checked for overflow by default. If the compiler detects that an operation might overflow the type width, it warns you or inserts a runtime trap. When you want wraparound (for example in counters, hashes, or bit math), wrap the expression in `Wrapping(...)`.
 
-For type conversions, Loom never does implicit conversions. Use `As` to convert explicitly between types (`Value As Float_64`).
+For type conversions, Loom never does implicit conversions. Use `as` to convert explicitly between types (`Value as Float_64`).
 
 ```loom
 Module Main
@@ -274,14 +274,35 @@ Declares
     Ratio   : Float_64 = 0.0
 Implements
     Counter = Wrapping(Counter + 10)        // Wraps around cleanly to 4
-    Ratio = (Counter As Float_64) / 255.0   // Explicit cast using 'As'
+    Ratio = (Counter as Float_64) / 255.0   // Explicit cast using 'as'
     Print("Counter = <Counter>, Ratio = <Ratio>")
 End Main
 ```
 
 - **Arithmetic operators**: `+`, `-`, `*`, `/`, `Mod` (or `%`), `Pow` (`Pow(A, B)`).
-- **Bitwise operators**: `AND`, `OR`, `XOR`, `NOT`, `LSL` (shift left), `LSR` (shift right).
-- **Logical operators**: `and`, `or`, `not`.
+- **Bitwise operators (ALWAYS UPPERCASE)**: `AND`, `OR`, `XOR`, `NOT`, `LSL` (shift left), `LSR` (shift right). Legacy symbols (`&`, `|`, `^`, `~`) are removed in Loom 2.0.0 and rejected at lex time.
+- **Logical operators (ALWAYS lowercase)**: `and`, `or`, `not`. Mixed-case spellings (`And`, `Or`, `Not`) are rejected so logical and bitwise code can never be confused.
+
+```loom
+Module Main
+
+Block Main
+Declares
+    Flags : Unsigned_32 = 0b0000_1010
+    Mask  : Unsigned_32 = 0b0000_1100
+    Out   : Unsigned_32 = 0
+    Ready : Boolean = True
+Implements
+    # Bitwise operations use UPPERCASE keywords
+    Out = (Flags OR Mask) AND (NOT 0b0000_0001)
+    Out = Out XOR 0b0000_0010
+
+    # Logical operations use lowercase keywords
+    If (Ready and not False) or (Out == 0)
+        Print("Flags combined = 0x<Out:x>")
+    End If
+End Main
+```
 
 ### 3.2 Conditionals (`If` / `Else If` / `Else`)
 
@@ -328,7 +349,7 @@ You can also iterate over ranges and collections with `Loop ... In`.
 
 ```loom
 Loop Index, Value In Num_Array
-    Print("Index: <Index> | Value : <Value>")
+    Print("Index: <Index> OR Value : <Value>")
 End Loop
 ```
 
@@ -359,7 +380,7 @@ Implements
     End Loop
 
     Loop J In 1 .. 3
-        Total = Wrapping(Total + (J As Unsigned_32))
+        Total = Wrapping(Total + (J as Unsigned_32))
     End Loop
     Give Total
 End Sum_Bounded
@@ -1106,7 +1127,7 @@ Takes
     Time : Second
 Produces Float_64
 Implements
-    Give (Dist / Time) As Float_64
+    Give (Dist / Time) as Float_64
 End Compute_Speed
 
 Block Main
@@ -1140,7 +1161,9 @@ End Main
 
 ## 10. Standard Library, Debugging and Sanitizers
 
-All standard library modules (`Math`, `SoftFloat`, `Crypto`, `Encoding`, `Json`, `Net`, `NetAsync`, `Dns`, `Tls`, `Http`, `Http2`, `Http3`, `Quic`, `Hpack`, `Qpack`, `WSocket`) are automatically included on Native without writing `Import` or `Use`.
+All standard library modules (`Math`, `SoftFloat`, `Crypto`, `Encoding`, `Json`, `Net`, `NetAsync`, `Dns`, `Tls`, `Http`, `Http2`, `Http3`, `Quic`, `Hpack`, `Qpack`, `WSocket`) are automatically included on Native without writing `Import`.
+
+> **Note (Loom 2.0.0):** The old `Use` keyword (and `Use Import`) has been completely removed. Always use `Import <Module>` or `Import <Module> as <Alias>`.
 
 ### Debugging & Sanitizers
 - **DWARF Debug Info (`-g`)**: `loom build -g` emits full variable, parameter, and line-number metadata for `lldb` and `gdb`.
@@ -1148,3 +1171,460 @@ All standard library modules (`Math`, `SoftFloat`, `Crypto`, `Encoding`, `Json`,
   - Native: `loom build -g --sanitize=address,undefined,leak` (or `thread`).
   - Bare-metal / Stack: `loom build --sanitize=stack,bounds,overflow`.
 - **Static Analysis Report**: `loom build --opt-report` prints constant folding, vectorization, worst-case stack depth (WCSD), and WCET cycle bounds.
+
+---
+
+## 11. Modules, Ada-Style Hierarchical Imports & Receiver Dot-Notation
+
+Loom 2.0.0 uses a single, unambiguous import system inspired by Ada's child packages. The old `Use` and `Use Import` keywords have been removed so every external dependency is explicit at the call site.
+
+### 11.1 `Import <Module>` and `Import <Module> as <Alias>`
+
+There are two forms of import:
+
+1. **Qualified import** — access symbols using the module name:
+   ```loom
+   Module Main
+   Import Math
+
+   Block Main
+   Implements
+       Print("Done")
+   End Main
+   ```
+2. **Aliased import (lowercase `as`)** — shorten long module names without losing clarity:
+   ```loom
+   Module Main
+   Import Hal.I2c.Sensors.BME280 as BME
+
+   Block Main
+   Produces Signed_32
+   Implements
+       Give BME.Read_Temp_C()
+   End Main
+   ```
+
+### 11.2 Deep Nested Modules (Ada Style)
+
+Instead of chaining awkward runtime calls like `a.b().c().d()`, Loom lets you organize deep functionality into **hierarchical dotted modules** — one file per module.
+
+Loom discovers module files by matching the **lowercase dotted module name** plus `.loom` (via `lower(entry.path().stem())`):
+
+```text
+src/
+  main.loom
+  hal.loom
+  hal.i2c.loom
+  hal.i2c.sensors.bme280.loom
+```
+
+Inside `src/hal.i2c.sensors.bme280.loom`:
+```loom
+Module Hal.I2c.Sensors.BME280
+
+Block Read_Temp_C
+Produces Signed_32
+Implements
+    Give 25
+End Read_Temp_C
+```
+
+Inside `src/main.loom`:
+```loom
+Module Main
+Import Hal.I2c.Sensors.BME280
+# Or: Import Hal.I2c.Sensors.BME280 as BME
+
+Block Main
+Produces Signed_32
+Implements
+    Give Hal.I2c.Sensors.BME280.Read_Temp_C()
+End Main
+```
+
+### 11.3 Receiver Dot-Notation (`Takes This : T` — or Any Parameter Name)
+
+Across the embedded BSPs you will see Blocks written with a first parameter named `This`:
+
+```loom
+Module Counter
+
+Tagged Record Counter_State
+    Value : Unsigned_32
+End Counter_State
+
+Block Increment
+Takes
+    This   : Counter_State
+    Amount : Unsigned_32
+Implements
+    This.Value = This.Value + Amount
+End Increment
+
+Block Get
+Takes
+    This : Counter_State
+Produces Unsigned_32
+Implements
+    Give This.Value
+End Get
+```
+
+`This` is **not** a reserved keyword in the compiler — it is purely a convention (like `self` in Python or Rust). **Any** `Block` whose first parameter has type `T` can be called with dot-notation on a value of type `T`:
+
+```loom
+Block Reset
+Takes
+    Self_Counter : Counter_State
+Implements
+    Self_Counter.Value = 0
+End Reset
+
+# Both calls are valid:
+C.Increment(5)   # passes C as the first parameter
+C.Reset()        # works even though the parameter is named Self_Counter
+```
+
+### 11.4 Practical Multi-File Example
+
+```loom
+# File: src/app.math_helpers.loom
+Module App.Math_Helpers
+
+Block Clamp_Byte
+Takes
+    X : Unsigned_32
+Produces Unsigned_32
+Implements
+    If X > 255
+        Give 255
+    End If
+    Give X
+End Clamp_Byte
+```
+
+```loom
+# File: src/main.loom
+Module Main
+Import App.Math_Helpers as MH
+
+Block Main
+Produces Signed_32
+Declares
+    V : Unsigned_32 = 300
+Implements
+    V = MH.Clamp_Byte(V)
+    Print("Clamped = <V>\n")
+    Give V as Signed_32
+End Main
+```
+
+---
+
+## 12. String Interpolation with `Print` and BSP `Write_Str`
+
+Loom supports inline string interpolation using `<expr>` inside double-quoted strings, with optional format specifiers after `:`. In Loom 2.0.0, this works across **both** built-in output statements and **BSP `Write_Str` calls** (standalone and dot-notation).
+
+### 12.1 Supported Functions
+- `Print("...")` and `Print_Line("...")`
+- `Write("...")` and `Write_Line("...")`
+- `Write_UART("...")`
+- `Write_Str("...")` — standalone or dot-notation (`Port.Write_Str("...")`, `Serial.Write_Str("...")`, `Usb_Cdc.Write_Str("...")`)
+
+### 12.2 Format Specifiers
+- `<X>` — default formatting for integers, floats, booleans, characters, and strings
+- `<X:x>` — lowercase hexadecimal (e.g. `ff`)
+- `<X:X>` — uppercase hexadecimal (e.g. `FF`)
+- `<X:b>` — binary
+- `<X:f>` — fixed-point floating output
+
+### 12.3 Practical Embedded Example
+
+```loom
+Module Main
+Import Uart
+Import Usb_Cdc
+Import Time
+
+Block Main
+Declares
+    Port : Uart.Port
+    Usb  : Usb_Cdc.Serial
+    Reg  : Unsigned_32 = 0xCAFE
+    Tick : Unsigned_32 = 0
+Implements
+    Port = Uart.From_Pins(0, 1)
+    Usb.Init()
+
+    Loop Until Tick == 10
+        Tick = Wrapping(Tick + 1)
+        Port.Write_Str("Tick=<Tick>, Reg=0x<Reg:x>\n")
+        If Usb.Is_Configured()
+            Usb.Write_Str("USB Tick=<Tick>\n")
+        End If
+        Time.Sleep_MS(500)
+    End Loop
+End Main
+```
+
+Plain non-interpolated calls (like `Port.Write_Str(Msg)`) continue calling the underlying BSP `Write_Str` method directly with zero overhead.
+
+---
+
+## 13. Formal Verification (`with Formal_Verification` & Z3 SMT Proofs)
+
+Loom ships with built-in **Z3 SMT-backed formal verification** across **Native Desktop, RP2040 (Pico), STM32F411CEU6, and ESP32**. Instead of only testing a few sample inputs, Z3 mathematically proves your postconditions hold for **every possible input**.
+
+### 13.1 Enabling Verification on a Module
+
+Add lowercase `with Formal_Verification` to the `Module` header:
+
+```loom
+Module Safety_Math with Formal_Verification
+```
+
+### 13.2 Exact Section Order (Required)
+
+Inside a verified `Block`, sections must appear in this exact order:
+
+1. `Takes` — parameters
+2. `Produces` — return type
+3. `Declares` — local variables (including the variable returned by `Give`)
+4. `Proves` — preconditions (`Given:`) and postconditions (`Guarantees:`)
+5. `Implements` — the implementation body
+
+> Placing `Proves` before `Declares`, or referencing an undeclared `Result` variable, is rejected immediately with a clear `E2001` error.
+
+### 13.3 Practical Example 1: Path-Sensitive `Safe_Clamp` (`If / Else If / Else`)
+
+In Loom 2.0.0, the Z3 verifier (`VCGen.h`) performs **path-sensitive SSA branch merging** using guarded implications and `z3::ite`. Multi-branch assignments to a declared output variable prove cleanly:
+
+```loom
+Module Clamp_Demo with Formal_Verification
+
+Block Safe_Clamp
+Takes
+    X  : Unsigned_32
+    Lo : Unsigned_32
+    Hi : Unsigned_32
+Produces Unsigned_32
+Declares
+    Out : Unsigned_32 = 0
+Proves
+    Given: Lo <= Hi
+    Guarantees: Out >= Lo and Out <= Hi
+Implements
+    If X < Lo
+        Out = Lo
+    Else If X > Hi
+        Out = Hi
+    Else
+        Out = X
+    End If
+    Give Out
+End Safe_Clamp
+```
+
+Try removing the `If X < Lo` check and run `loomc --check clamp_demo.loom` — Z3 immediately rejects the build and prints a **concrete counterexample** showing the exact values of `X`, `Lo`, `Hi`, and `Out` that violate `Guarantees`.
+
+### 13.4 Practical Example 2: Embedded PWM & Watchdog Proofs
+
+**RP2040 (Pico) — 12-bit PWM & Servo Pulse Bounds:**
+```loom
+Module Formal_Verification_RP2040 with Formal_Verification
+
+Block Clamp_Pwm_12Bit
+Takes
+    Value : Unsigned_32
+Produces Unsigned_32
+Declares
+    Out : Unsigned_32 = 0
+Proves
+    Guarantees: Out <= 4095
+Implements
+    If Value > 4095
+        Out = 4095
+    Else
+        Out = Value
+    End If
+    Give Out
+End Clamp_Pwm_12Bit
+
+Block Servo_Angle_To_Pulse_US
+Takes
+    Angle_Deg : Unsigned_32
+Produces Unsigned_32
+Declares
+    Pulse : Unsigned_32 = 500
+Proves
+    Guarantees: Pulse >= 500 and Pulse <= 2500
+Implements
+    If Angle_Deg > 180
+        Pulse = 2500
+    Else
+        Pulse = 500 + ((Angle_Deg * 2000) / 180)
+    End If
+    Give Pulse
+End Servo_Angle_To_Pulse_US
+```
+
+**STM32F411CEU6 — Independent Watchdog Reload Bounds:**
+```loom
+Module Formal_Verification_STM32 with Formal_Verification
+
+Block Watchdog_Reload_Ticks
+Takes
+    Timeout_Ms : Unsigned_32
+Produces Unsigned_32
+Declares
+    Ticks : Unsigned_32 = 1
+Proves
+    Guarantees: Ticks >= 1 and Ticks <= 4095
+Implements
+    If Timeout_Ms < 2
+        Ticks = 1
+    Else If Timeout_Ms > 8190
+        Ticks = 4095
+    Else
+        Ticks = Timeout_Ms / 2
+    End If
+    Give Ticks
+End Watchdog_Reload_Ticks
+```
+
+**ESP32 — Safe UART Baud Divisor (No Division by Zero):**
+```loom
+Module Formal_Verification_ESP32 with Formal_Verification
+
+Block Safe_Baud_Divisor
+Takes
+    Baud : Unsigned_32
+Produces Unsigned_32
+Declares
+    Div : Unsigned_32 = 1
+Proves
+    Given: Baud >= 1 and Baud <= 80000000
+    Guarantees: Div >= 1
+Implements
+    Div = 80000000 / Baud
+    Give Div
+End Safe_Baud_Divisor
+```
+
+### 13.5 `Ghost Block` and Proof Certificates (`.loom_cert.json`)
+
+- **`Ghost Block`** defines specification-only helper functions used inside `Proves` — they are **completely erased** from compiled machine code (zero runtime cost).
+- Compiling a verified module emits a **`.loom_cert.json`** proof certificate summarizing verified blocks and proof statistics.
+- Hardware MMIO register drivers remain unwrapped (or bridged with `Trust(condition)`) because raw register reads/writes are inherently `Unsafe`.
+
+---
+
+## 14. Embedded Toolchains & Unified BSPs (`RP2040`, `STM32F411CEU6`, `ESP32`)
+
+Loom 2.0.0 unifies the compiler frontend, Z3 formal verification, and shared BSP APIs across all embedded targets.
+
+### 14.1 Toolchain Matrix
+
+| Toolchain | Compiler Binary | Target Triple | Z3 Proofs | Firmware Output |
+| :--- | :--- | :--- | :--- | :--- |
+| `native` | `loomc` / `loomc-native` | Host (`arm64-apple-macosx`, `x86_64-linux`) | Yes | Native executable |
+| `rp2040` | `loomc-rp2040` | `thumbv6m-none-eabi` | Yes | `.elf` / `.uf2` |
+| `stm32f411` | `loomc-stm32f411` | `thumbv7em-none-eabihf` | Yes | `.elf` / `.bin` |
+| `esp32` | `loomc-esp32` *(Espressif LLVM)* | `xtensa-esp32-elf` / `riscv32-esp-elf` | Yes | `.elf` / `partitions.bin` |
+| `loom-lasm` | `loom-lasm` | ARM64 / Thumb / x86 / RISC-V | Checks | `.o` |
+
+### 14.2 Unified `config.toml` Example (STM32F411CEU6)
+
+```toml
+[project]
+name = "Tasks"
+version = "2.0.0"
+
+[build]
+main = "src/main.loom"
+sources = ["src/*.loom"]
+target-dir = "target"
+executable = "Tasks"
+target = "thumbv7em-none-eabihf"
+cpu = "cortex-m4"
+baremetal = true
+
+[toolchain]
+name = "stm32f411"
+```
+
+### 14.3 Shared BSP Modules Across Pico & STM32F411
+
+Every shared module stays source-compatible while using each MCU's native registers underneath:
+
+- **`Gpio`**: `From_Pin`, `Init`, `Init_Output`, `Init_Output_With_State`, `Init_Input_Pullup`, `Deinit`, `Write`, `High`, `Low`, `Toggle`, `Read`, `Configure_Pulls` (including `Pull.Bus_Keep`), `Configure_Input`. Single-field pin records accept integer literals (`LED : Gpio.Pin = 45`) or `Gpio.From_Pin(45)`.
+- **`Time`**: `Now_US`, `Now_US_32`, `Now_MS`, `Millis`, `Micros`, `Sleep_US`, `Sleep_MS`.
+- **`Thread`**: `Yield`, `Sleep_MS`, `Core_ID` (`0` on single-core STM32F411), `Task_ID`.
+- **`Uart`**: `From_Pins`, `Init`, `Init_Baud`, `Set_Baud`, `Is_Writable`, `Is_Readable`, `Available`, `Write_Byte`, `Read_Byte`, `Write_Str`, `Enable_Rx_Irq`, `Deinit`.
+- **`I2c`**: `From_Pins`, `Init`, `Init_Advanced`, `Write_Byte`, `Read_Byte`, `Write_Reg`, `Read_Reg`, `Write_Bytes`, `Read_Bytes`, `Write_Reg_Bytes`, `Read_Reg_Bytes`, `Read`, `Deinit`.
+- **`Pwm`**: `From_Pin`, `Init`, `Init_12Bit`, `Init_Timer`, `Set_Wrap`, `Set_Clkdiv`, `Set_Level`, `Set_Enabled`, `Set_Frequency`, `Set_Duty`, `Set_Duty_12Bit`, `Set_Pulse_US`, `Set_Angle`, `Write`.
+- **`Adc`**: `From_Pin`, `Init`, `Init_Pin`, `Init_Adc`, `Pin_To_Channel`, `Read_Raw`, `Read_Channel`, `Read_MV`, `Read_Temp_C`, `Read`.
+- **`Dma`**: `Init`, `Channel_Base`, `Is_Busy`, `Is_Busy_Id`, `Wait_Complete`, `Wait`, `Wait_Id`, `Abort`, `Abort_Id`, `Transmit`, `Receive`, `Transfer_32`, `Chain`.
+- **`Clock`**: `Get_Sys_Hz`, `Get_Peri_Hz`, `Get_USB_Hz`, `Get_ADC_Hz`, `Configure`, `Enable_Peripheral`, `Disable_Peripheral`.
+- **`Sync`**: `Mutex_Init`, `Mutex_Lock`, `Mutex_Unlock`, `Channel_Init`, `Send`, `Try_Send`, `Receive`, `Count`, `Is_Empty`, `Is_Full`.
+- **`Usb_Cdc`**: `Serial` dot-notation (`Init`, `Is_Configured`, `Available`, `Read_Byte`, `Write_Byte`, `Write_Str`), `Set_Output_Sink`, `Get_Output_Sink`.
+- **`Watchdog`**: `Enable`, `Enable_2S`, `Disable`, `Update`, `Feed`, `Caused_Reboot`, `Set_Scratch`, `Get_Scratch`, `Reboot`.
+  *(Note: On STM32F411 hardware, IWDG cannot be stopped once started — `Disable` refreshes it instead.)*
+- **`Math` (RP2040)**: `Pow` was renamed to **`Power`** in Loom 2.0.0 to avoid colliding with the reserved `Pow` keyword.
+
+### 14.4 Building & Flashing
+
+```bash
+# Build & print flashing instructions
+loom run --config config.toml
+
+# STM32F411CEU6 (Black Pill)
+st-flash write target/Tasks.bin 0x08000000
+dfu-util -a 0 -s 0x08000000:leave -D target/Tasks.bin
+
+# Raspberry Pi Pico (RP2040)
+picotool load -x target/MyApp.uf2
+```
+
+> **Note:** Running `loom test` on an embedded project without a host `tests/` directory reports cleanly that no host tests exist instead of invoking the host test runner.
+
+---
+
+## 15. VS Code Interactive Safety-Critical Auditing System
+
+The official **Loom 2.0.0 VS Code Extension (`Loom-2.0.0.vsix`)** combines live LSP compiler diagnostics (`loomc` + Z3) with an interactive **Activity Bar control & safety-auditing sidebar** so you can view code and audit results side by side.
+
+### Key Features
+- **Loom Activity Bar Sidebar**:
+  - **Project Header**: displays project name, version, target triple, scanned file count, clickable **Toolchain Pill** (`native`, `loom-lasm`, `rp2040`, `stm32f411`, `esp32`), and **Firmware Artifact Pill** (`Tasks.elf · 146.8 KB`) when built.
+  - **Primary & Tool Actions**: **Build**, **Run**, **Flash**, **Debug**, **Monitor**, **Check**, **Test**, **Format**, plus a collapsible **Workspace & Tools** drawer (**Clean**, **New Project**, **Fetch Deps**, **Restart LSP**, **Output Log**, **Full Report**).
+- **Live Safety Audit & Pre-Compile Rules (`LOOM2001`–`LOOM2009`)**:
+  - Instantly detects removed bitwise symbols (`&`, `|`, `^`, `~`), mixed-case logical keywords (`And`, `Or`, `Not`), capital `As`, removed `Use`, reserved `Block Pow`, and semicolons `;`.
+  - Smart safety cues skip bounded loops (`Loop While` / `Loop Until`) and explicit overflow-safe arithmetic (`Wrapping(...)` / `Saturating(...)`) so warnings clear immediately once fixed.
+- **Interactive Findings Navigation**:
+  - Live search box (filters by message, filename, or rule ID).
+  - Filter by **Severity** (`error`, `warning`, `info`) and **Safety Standard** (`ISO 26262`, `DO-178C / DO-333`, `IEC 62304`, `IEC 61508`).
+  - Toggle **By Severity / By File** grouping.
+  - Click any row (in either the Sidebar Webview or TreeView) to jump directly to the **exact `line:column` span** centered in the editor.
+  - One-click inline **Fix** button on syntax findings (applies `WorkspaceEdit.replace(...)` immediately).
+  - Auto-refreshes (450 ms debounced) on typing, saving, or switching editors.
+  - One-click **JSON** and **Markdown** report export.
+- **Full Embedded LSP Support**:
+  - Automatically detects `stm32f411`, `rp2040`, `esp32`, and `uno` projects and passes the toolchain's BSP/runtime files during live `--check`.
+
+---
+
+## 16. Migrating from Loom 1.x to Loom 2.0.0
+
+| Loom 1.x Syntax | Loom 2.0.0 Canonical Syntax |
+| :--- | :--- |
+| `A & B`, `A \| B`, `A ^ B`, `~A` | `A AND B`, `A OR B`, `A XOR B`, `NOT A` |
+| `True And False`, `Or`, `Not` | `True and False`, `or`, `not` |
+| `X As Float_64` | `X as Float_64` |
+| `Import Foo As F` | `Import Foo as F` |
+| `Use Foo` / `Use Import Foo` | `Import Foo` or `Import Foo as F` |
+| `Block Pow Takes ...` | `Block Power Takes ...` |
+| `X = 1; X = 2` | Put each statement on its own line |
+| `Proves` before `Declares` | `Declares` → `Proves` → `Implements` |
+| `Result` (implicit in `Proves`) | Explicitly declared return variable in `Declares` |
+| `With Formal_Verification` | `with Formal_Verification` |

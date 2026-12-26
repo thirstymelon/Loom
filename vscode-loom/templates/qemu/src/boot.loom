@@ -5,7 +5,7 @@ Architecture ARM64
 Section ".text.boot"
 Align 4096
 Registers
-    SP As Stack : Pinned Pointer
+SP as Stack : Pinned Pointer
 Implements
     Stack = 0x40200000
     Raw "b Main"
