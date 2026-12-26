@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loom-UNO (Arduino AVR) · Loomverse</title>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="header-left">
+    <a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loomverse<span class="brand-ver">v1.7.0</span></a>
+    <nav class="header-nav" aria-label="Top navigation">
+      <a href="index.html">Overview</a>
+      <a href="learn.html">Tutorials</a>
+      <a href="native.html">Native</a>
+      <a href="esp32.html">ESP32</a>
+      <a class="active" href="uno.html">UNO</a>
+      <a href="rp2040.html">Pico</a>
+      <a href="lasm.html">LASM</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+  <div class="header-actions">
+    <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <button id="menu-btn" class="menu-btn" type="button" aria-label="Toggle sidebar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      Menu
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="side" aria-label="Documentation">
+    <input id="side-search" class="side-search" type="search" placeholder="Filter pages…" aria-label="Filter pages">
+    <div class="nav-group">
+      <p class="nav-label">Start here</p>
+      <a class="nav-link" href="index.html">Overview &amp; Workspaces</a>
+      <a class="nav-link" href="start.html">Quick Start</a>
+      <a class="nav-link" href="learn.html">Complete Tutorials (12 Lessons)</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Targets &amp; Toolchains</p>
+      <a class="nav-link" href="native.html">Loom Native (Desktop &amp; Server)</a>
+      <a class="nav-link" href="esp32.html">Loom-ESP (ESP32)</a>
+      <a class="nav-link active" aria-current="page" href="uno.html">Loom-UNO (Arduino AVR)</a>
+      <a class="nav-link" href="rp2040.html">Loom-Pico (RP2040)</a>
+      <a class="nav-link" href="lasm.html">Loom-LASM &amp; Inline Assembly</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Reference</p>
+      <a class="nav-link" href="reference.html">Grammar, Syntax &amp; Style</a>
+      <a class="nav-link" href="internals.html">Compiler &amp; Verifiers</a>
+    </div>
+  </nav>
+
+  <div class="main-wrap">
+    <main id="main" class="article-col">
+      <span class="eyebrow">AVR Toolchain</span>
+      <h1>Loom-UNO (Arduino UNO / ATmega328P)</h1>
+      <p class="lead">Loom-UNO compiles freestanding AVR firmware directly to <code>avr-unknown-elf</code> with zero C runtime dependency. Boot vectors, <code>Runtime.loom</code>, and pure-Loom SoftFloat live in <code>libloom_uno_rt.a</code> alongside a strict 2,048-byte SRAM gate.</p>
+
+      <section id="setup" tabindex="-1">
+        <h2>Workspace setup &amp; flashing</h2>
+<pre><code class="sh">loom new uno_pwm_blink --toolchain uno
+cd uno_pwm_blink
+loom build --no-cache
+loom flash --port /dev/cu.usbmodem1101</code></pre>
+      </section>
+
+      <section id="bsp" tabindex="-1">
+        <h2>Zero-Import UNO BSP &amp; SoftFloat</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Module</th><th>Capabilities</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>UNO</code> &amp; <code>GPIO</code></td><td>Pin direction, digital read/write, internal pull-ups, pin conflict checking.</td></tr>
+              <tr><td><code>PWM</code></td><td>Timer0/Timer1/Timer2 8-bit PWM duty &amp; frequency control via <code>PWM.Pin</code>.</td></tr>
+              <tr><td><code>ADC</code>, <code>I2C</code>, <code>SPI</code>, <code>UART</code></td><td>10-bit ADC, TWI/I2C master, SPI bus, hardware UART serial.</td></tr>
+              <tr><td><code>EEPROM</code>, <code>Time</code>, <code>Watchdog</code></td><td>Non-volatile byte storage, millisecond delay/millis, watchdog timer.</td></tr>
+              <tr><td><code>Math</code> &amp; <code>SoftFloat</code></td><td>Software IEEE-754 float ops (<code>__addsf3</code>..<code>__cmpsf2</code>) linked only when used.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tutorial-pwm" tabindex="-1">
+        <h2>Hands-on: Dot-Notation PWM + UART</h2>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    LED  : PWM.Pin = 9
+    Duty : Unsigned_8 = 0
+    Step : Signed_16 = 5
+    Next : Signed_16 = 0
+Implements
+    UART.Init(9600)
+    LED.Set_Frequency(490)
+    UART.Write_Line("Loom-UNO PWM ready")
+
+    Loop
+        LED.Set_Duty(Duty)
+        Next = (Duty As Signed_16) + Step
+        If Next &gt;= 255
+            Duty = 255
+            Step = -5
+        Else If Next &lt;= 0
+            Duty = 0
+            Step = 5
+        Else
+            Duty = Next As Unsigned_8
+        End If
+        Time.Delay_MS(20)
+    End Loop
+End Main</code></pre>
+      </section>
+
+      <section id="tutorial-eeprom" tabindex="-1">
+        <h2>Hands-on: EEPROM Persistence &amp; Stack Sanitizer</h2>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Boot_Count : Unsigned_8
+Implements
+    UART.Init(9600)
+    Boot_Count = Wrapping(EEPROM.Read_Byte(0) + 1)
+    EEPROM.Write_Byte(0, Boot_Count)
+    UART.Write_Line("UNO Boot #&lt;Boot_Count&gt;")
+End Main</code></pre>
+<pre><code class="sh">loom build --sanitize=stack,bounds,overflow</code></pre>
+      </section>
+
+      <div class="pager">
+        <a href="esp32.html"><small>Previous</small><span>Loom-ESP (ESP32)</span></a>
+        <a href="rp2040.html" style="text-align:right"><small>Next</small><span>Loom-Pico (RP2040)</span></a>
+      </div>
+    </main>
+
+    <aside class="toc-col" aria-label="On this page">
+      <div class="toc-sticky">
+        <p class="toc-title">On this page</p>
+        <a href="#setup">Setup &amp; flashing</a>
+        <a href="#bsp">Zero-import BSP</a>
+        <a href="#tutorial-pwm">PWM + UART tutorial</a>
+        <a href="#tutorial-eeprom">EEPROM &amp; sanitizers</a>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('loom-docs-theme');
+  if (saved === 'dark' || saved === 'light') root.setAttribute('data-theme', saved);
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const syncBtn = () => {
+      const dark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      themeBtn.setAttribute('aria-pressed', String(dark));
+    };
+    syncBtn();
+    themeBtn.addEventListener('click', () => {
+      const isDark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      const next = isDark ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('loom-docs-theme', next);
+      syncBtn();
+    });
+  }
+  const menuBtn = document.getElementById('menu-btn');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+  }
+  const searchInput = document.getElementById('side-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      document.querySelectorAll('.side a.nav-link').forEach((a) => {
+        a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  }
+  const KW = /\b(Module|Import|Use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|While|Until|In|Min|Max|Exit|Skip|Match|When|Where|Ensure|Record|Enum|Unit|Constant|Address|Deref|Cast|As|Try|Fallback|With|and|or|not|AND|OR|NOT|XOR|Mod|LSL|LSR|Print|Print_Line|Write|Write_Line|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|Unsafe|Lock|Interrupt|Secret|Declassify|Zeroize|Comptime|Requires|No_Alloc|No_Panic|LASM|Pio_Program|Pio_Interrupt|Periodic|Drop|Move|Copy|Borrow|Unique|Wrapping|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Channel|Mutex|Atomic|Future|Smt_Pointer|Block_Pointer|Task_Handle|Low_Level|Architecture|Register|Preserve|Section|Naked|Export|Raw|OffsetOf|SizeOf|SysReg|CSR|Fence)\b/g;
+  const TY = /\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|File_Handle|No_Type)\b/g;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  document.querySelectorAll('code.l, code.lasm').forEach((el) => {
+    const src = el.textContent;
+    const re = /(\/\/.*|#.*)|("(?:[^"\\]|\\.)*")|(\b0[xX][0-9A-Fa-f_]+\b|\b0[bB][01_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(src))) {
+      const txt = m[0], e = esc(txt);
+      if (m[1]) out.push('<span class="tok-c">' + e + '</span>');
+      else if (m[2]) out.push('<span class="tok-s">' + e + '</span>');
+      else if (m[3]) out.push('<span class="tok-n">' + e + '</span>');
+      else if (m[4]) {
+        KW.lastIndex = 0; TY.lastIndex = 0;
+        if (KW.test(txt)) out.push('<span class="tok-k">' + e + '</span>');
+        else if (TY.test(txt)) out.push('<span class="tok-t">' + e + '</span>');
+        else out.push(e);
+      } else out.push(e);
+    }
+    el.innerHTML = out.join('');
+  });
+  document.querySelectorAll('pre').forEach((pre) => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.addEventListener('click', () => {
+      const code = pre.querySelector('code');
+      navigator.clipboard.writeText((code ? code.innerText : pre.innerText).trimEnd());
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+    pre.appendChild(btn);
+  });
+  const tocLinks = document.querySelectorAll('.toc-sticky a');
+  if (tocLinks.length) {
+    if (CSS.supports('scroll-target-group: auto')) {
+      const sync = () => {
+        const cur = document.querySelector('.toc-sticky a:target-current');
+        tocLinks.forEach((l) => l.setAttribute('aria-current', l === cur ? 'true' : 'false'));
+      };
+      sync();
+      document.addEventListener('scrollend', sync);
+    } else {
+      const sections = Array.from(tocLinks).map((l) => document.getElementById(l.getAttribute('href').slice(1))).filter(Boolean);
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = entry.target.id;
+            tocLinks.forEach((l) => {
+              const active = l.getAttribute('href') === '#' + id;
+              l.classList.toggle('target-current', active);
+              l.setAttribute('aria-current', String(active));
+            });
+          }
+        });
+      }, { rootMargin: '-25% 0px -65% 0px', threshold: 0 });
+      sections.forEach((s) => obs.observe(s));
+    }
+  }
+})();
+</script>
+</body>
+</html>

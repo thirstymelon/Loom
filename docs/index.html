@@ -1,39 +1,358 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overview · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter pages…" aria-label="Filter"><h6>Docs</h6><a href="index.html" class="on">Overview</a><a class="sub" href="#principles">Principles</a><a class="sub" href="#toolchains">Toolchains & Hardware</a><a class="sub" href="#where">Next steps</a><a href="start.html">Getting started</a><a href="learn.html">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><div class="hero"><img src="assets/Loom_Logo.png" alt="Loom Logo" class="hero-logo"><div><h1>Loom</h1><p class="lead">A statically typed systems language with readable block syntax, an LLVM backend, and predictable memory safety.</p></div></div><p>Loom aims at the space between C and high-level languages: fixed-width types, no implicit conversions, no garbage collector, and direct hardware-level control, written in keywords you can read aloud. One compiler targets native desktop and systems applications.</p><pre><code class="l">Module Main
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loomverse Documentation · v1.7.0</title>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
 
-Block Add Takes
-    A : Signed_32
-    B : Signed_32
-Produces Signed_32
-Implements
-    Give A + B
-End Add
+<header class="site-header">
+  <div class="header-left">
+    <a class="brand" href="index.html">
+      <img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">
+      Loomverse
+      <span class="brand-ver">v1.7.0</span>
+    </a>
+    <nav class="header-nav" aria-label="Top navigation">
+      <a class="active" href="index.html">Overview</a>
+      <a href="learn.html">Tutorials</a>
+      <a href="native.html">Native</a>
+      <a href="esp32.html">ESP32</a>
+      <a href="uno.html">UNO</a>
+      <a href="rp2040.html">Pico</a>
+      <a href="lasm.html">LASM</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+  <div class="header-actions">
+    <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <button id="menu-btn" class="menu-btn" type="button" aria-label="Toggle sidebar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      Menu
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="side" aria-label="Documentation">
+    <input id="side-search" class="side-search" type="search" placeholder="Filter pages…" aria-label="Filter pages">
+    <div class="nav-group">
+      <p class="nav-label">Start here</p>
+      <a class="nav-link active" aria-current="page" href="index.html">Overview &amp; Workspaces</a>
+      <a class="nav-link" href="start.html">Quick Start</a>
+      <a class="nav-link" href="learn.html">Complete Tutorials (12 Lessons)</a>
+      <a class="nav-link" href="api.html">Standard Library API Catalog</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Targets &amp; Toolchains</p>
+      <a class="nav-link" href="native.html">Loom Native (Desktop &amp; Server)</a>
+      <a class="nav-link" href="esp32.html">Loom-ESP (ESP32)</a>
+      <a class="nav-link" href="uno.html">Loom-UNO (Arduino AVR)</a>
+      <a class="nav-link" href="rp2040.html">Loom-Pico (RP2040)</a>
+      <a class="nav-link" href="lasm.html">Loom-LASM &amp; Inline Assembly</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Reference</p>
+      <a class="nav-link" href="reference.html">Grammar, Syntax &amp; Style</a>
+      <a class="nav-link" href="internals.html">Compiler &amp; Verifiers</a>
+    </div>
+  </nav>
+
+  <div class="main-wrap">
+    <main id="main" class="article-col">
+      <div class="hero-panel">
+        <div class="hero-top">
+          <img src="assets/Loom_Logo.png" alt="Loom Logo" class="hero-logo">
+          <div>
+            <span class="eyebrow">Loomverse v1.7.0</span>
+            <h1>Systems programming you can read aloud.</h1>
+            <p class="lead">Loom is a statically typed, LLVM-compiled systems language with zero garbage collection, checked integer arithmetic, deterministic RAII cleanup, and compile-time hardware safety—spanning desktop servers, 8-bit microcontrollers, and bare-metal OS kernels.</p>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <a class="btn-primary" href="learn.html">Start the 12-Lesson Tutorial</a>
+          <a class="btn-secondary" href="reference.html">Read Grammar &amp; Style</a>
+          <a class="btn-secondary" href="api.html">Browse Standard Library APIs</a>
+        </div>
+      </div>
+
+      <section id="why-loom" tabindex="-1">
+        <h2>Why Loom exists</h2>
+        <p>Systems engineers have historically been forced to choose between two extremes: C gives you total hardware control at the cost of silent integer overflow, macro soup, and memory bugs, while modern managed languages add safety through garbage collectors or steep lifetime annotations.</p>
+        <p>Loom bridges that gap with readable block structure and compile-time verification:</p>
+        <div class="split-grid">
+          <div class="split-box">
+            <div class="split-head">Loom Native — Concurrent &amp; Deterministic</div>
+<pre><code class="l">Module Main
 
 Block Main
+Declares
+    File : File_Handle
 Implements
-    Print("20 + 22 = &lt;Add(20, 22)&gt;")
-End Main</code></pre><h2 id="principles">Design principles</h2><h3>Explicit types</h3><p>Integers, floats, pointers and slices have fixed widths. Conversions are written out with <code>as</code>, <code>Cast[T]</code> or <code>T(x)</code>.</p>
-<h3>Predictable memory</h3><p>Stack values, fixed arrays, non-owning slices and raw pointers. Heap use is explicit through <code>Allocate</code>, <code>Resize</code> and <code>Release</code>, and <code>Ensure</code> gives deterministic cleanup.</p>
-<h3>Readable syntax</h3><p>Blocks open with a keyword and close with <code>End Name</code>. Indexing is 1-based, with bounds checks that the optimizer removes where it can prove them.</p>
-<h3>Systems performance</h3><p>Volatile pointers, <code>Packed Record</code> layouts, native compilation, and direct hardware-level memory control.</p>
+    File.Open("log.txt", "w")
+    Ensure { File.Close() }
+    File.Write_Line("Booted cleanly")
+    Print("Saved log.txt")
+End Main</code></pre>
+          </div>
+          <div class="split-box">
+            <div class="split-head">Loom-ESP — Zero-Import Hardware</div>
+<pre><code class="l">Module Main
 
-<h2 id="toolchains">Two first-class toolchains</h2>
-<p>Loom 1.7.0 offers two coordinated toolchains managed seamlessly under the universal <code>loom</code> CLI:</p>
-<table>
-<tr><th>Toolchain</th><th>Target Architecture</th><th>Runtime Model</th><th>Key Capabilities</th></tr>
-<tr><td><b>Native Desktop</b></td><td>macOS (ARM64 Apple Silicon, x86_64), Linux</td><td>Hosted OS runtime</td><td>Tasks, threads, heap collections (Vector, Text, HMap), sockets, file I/O, SIMD.</td></tr>
-<tr><td><b>RP2040 Embedded</b></td><td>ARM Cortex-M0+ (Thumbv6-M)</td><td>Bare-metal freestanding</td><td>Zero-overhead hardware BSP, PIO State Machine DSL, SIO 8-cycle divider, dual-core, USB-CDC serial.</td></tr>
-</table>
+Block Main
+Declares
+    LED : PWM.Pin = 2
+Implements
+    LED.Set_Frequency(5000)
+    Loop Duty In 0 .. 255
+        LED.Set_Duty(Duty As Unsigned_8)
+        Time.Delay_MS(10)
+    End Loop
+End Main</code></pre>
+          </div>
+        </div>
+        <p>Notice two deliberate design choices above: first, you never write boilerplate <code>Import</code> or <code>Use</code> statements for standard library or board peripherals—every target includes its SDK automatically. Second, file handles and hardware peripherals use clean dot notation (<code>File.Open</code>, <code>LED.Set_Duty</code>).</p>
+      </section>
 
-<h2 id="where">Where to go next</h2><div class="cards"><a href="start.html"><b>Getting started</b><span>Install, create a project, run it.</span></a><a href="learn.html"><b>Learn Loom</b><span>16 complete lessons from zero, including RP2040 embedded hardware.</span></a><a href="networking.html"><b>Networking &amp; WSocket</b><span>TCP/UDP/TLS, WSocket, HTTP/2, Json &amp; Crypto.</span></a><a href="lasm.html"><b>Loom-LASM</b><span>Modern assembly tutorials, bitfields, SIMD &amp; OS boot.</span></a><a href="reference.html"><b>Reference</b><span>Types, keywords, operators, CLI, RP2040 BSP.</span></a><a href="internals.html"><b>Compiler &amp; targets</b><span>Pipeline, memory maps, targets.</span></a></div><div class="note"><p>These pages describe Loom 1.7.0 as implemented in the repository.</p></div><div class="pn"><span></span><a href="start.html" style="text-align:right"><small>Next</small>Getting started</a></div></article></main><script>
-const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow)\b/g;
-const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type)\b/g;
-document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
-const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-while(m=re.exec(s)){let x=m[0],e=E(x);
-if(m[1])o.push('<span class=c>'+e+'</span>');else if(m[2])o.push('<span class=s>'+e+'</span>');else if(m[3])o.push('<span class=n>'+e+'</span>');
-else if(m[4]){K.lastIndex=0;T.lastIndex=0;o.push(K.test(x)?'<span class=k>'+e+'</span>':T.test(x)?'<span class=t>'+e+'</span>':e)}else o.push(e)}
-el.innerHTML=o.join('')});
-document.querySelectorAll('pre').forEach(p=>{const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard.writeText(p.innerText.replace(/Copy$/,'').trimEnd());b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};p.appendChild(b)});
-const q=document.getElementById('q');q&&q.addEventListener('input',()=>{const v=q.value.toLowerCase();document.querySelectorAll('.side a').forEach(a=>a.style.display=a.textContent.toLowerCase().includes(v)?'':'none')});
-document.getElementById('mb')&&(mb.onclick=()=>document.body.classList.toggle('o'));
-</script></body></html>
+      <section id="architecture" tabindex="-1">
+        <h2>How Loomverse fits together</h2>
+        <p>One compiler frontend (<code>loomc</code>) and one structured assembler (<code>loom-lasm</code>) power five first-class targets under the unified <code>loom</code> CLI:</p>
+        <div class="diagram-box">
+          <svg viewBox="0 0 740 130" width="100%" height="130" role="img" aria-label="Loom compilation pipeline">
+            <rect x="4" y="24" width="128" height="72" rx="6" fill="none" stroke="currentColor" stroke-opacity="0.25"/>
+            <text x="68" y="54" text-anchor="middle" fill="currentColor" font-size="13" font-weight="600">.loom / .lasm</text>
+            <text x="68" y="74" text-anchor="middle" fill="currentColor" fill-opacity="0.65" font-size="11">Zero-import SDK</text>
+            <path d="M132 60 L166 60" stroke="currentColor" stroke-opacity="0.4" stroke-width="1.5" marker-end="url(#arr)"/>
+            <rect x="168" y="24" width="152" height="72" rx="6" fill="none" stroke="currentColor" stroke-opacity="0.25"/>
+            <text x="244" y="52" text-anchor="middle" fill="currentColor" font-size="13" font-weight="600">Analyzer &amp; Safety</text>
+            <text x="244" y="72" text-anchor="middle" fill="currentColor" fill-opacity="0.65" font-size="11">Borrow, Unit, Secret, Pin</text>
+            <path d="M320 60 L354 60" stroke="currentColor" stroke-opacity="0.4" stroke-width="1.5"/>
+            <rect x="356" y="24" width="144" height="72" rx="6" fill="none" stroke="currentColor" stroke-opacity="0.25"/>
+            <text x="428" y="52" text-anchor="middle" fill="currentColor" font-size="13" font-weight="600">LLVM IR + DWARF</text>
+            <text x="428" y="72" text-anchor="middle" fill="currentColor" fill-opacity="0.65" font-size="11">Comptime, Sanitizers</text>
+            <path d="M500 60 L534 60" stroke="currentColor" stroke-opacity="0.4" stroke-width="1.5"/>
+            <rect x="536" y="10" width="196" height="100" rx="6" fill="none" stroke="currentColor" stroke-opacity="0.35"/>
+            <text x="634" y="34" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="600">5 Target Backends</text>
+            <text x="634" y="54" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="11">Native (ARM64 / x86_64)</text>
+            <text x="634" y="72" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="11">ESP32 · UNO · Pico</text>
+            <text x="634" y="90" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="11">LASM (6 Architectures)</text>
+          </svg>
+        </div>
+      </section>
+
+      <section id="workspaces" tabindex="-1">
+        <h2>Workspace Management</h2>
+        <p>Every Loom project lives in a self-contained workspace with a <code>config.toml</code> manifest and a <code>src/</code> directory. You create, build, test, format, and flash projects using the <code>loom</code> CLI:</p>
+<pre><code class="sh"># 1. Create a Native workspace
+loom new my_app
+cd my_app
+loom run
+
+# 2. Create an embedded workspace (esp32, uno, rp2040)
+loom new sensor_node --toolchain esp32
+cd sensor_node
+loom build
+loom flash --port /dev/cu.usbserial-0001</code></pre>
+
+        <h3>Directory layout</h3>
+<pre><code class="sh">my_app/
+├── config.toml          # Project metadata, toolchain, CPU, safety flags
+├── src/
+│   ├── main.loom        # Application entry point
+│   └── drivers/         # Optional user .loom or .lasm modules
+├── tests/               # Unit tests with Test "..." blocks
+└── build/               # Compiled object files, LLVM IR, ELF/HEX/UF2</code></pre>
+
+        <h3>The <code>config.toml</code> manifest</h3>
+<pre><code class="toml">[project]
+name = "sensor_node"
+version = "0.1.0"
+toolchain = "esp32"          # native | esp32 | uno | rp2040
+target = "xtensa-esp32-elf"
+entry = "src/main.loom"
+
+[build]
+opt_level = "size"           # debug | release | size
+safety_profile = true        # Enforce strict SRAM, stack, and WCET checks</code></pre>
+
+        <h3>Essential CLI commands</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Command</th><th>Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>loom new &lt;name&gt; [--toolchain t]</code></td><td>Scaffolds a workspace with <code>config.toml</code> and starter code.</td></tr>
+              <tr><td><code>loom build [--release|--size]</code></td><td>Compiles all modules, runs static verifiers, and links output.</td></tr>
+              <tr><td><code>loom build -g --sanitize=address</code></td><td>Emits DWARF debug info and sanitizers (<code>stack,bounds,overflow</code> on MCUs).</td></tr>
+              <tr><td><code>loom build --opt-report</code></td><td>Prints constant folding, vectorization, static stack depth, and WCET cycles.</td></tr>
+              <tr><td><code>loom run</code></td><td>Builds and runs Native binaries immediately.</td></tr>
+              <tr><td><code>loom flash --port &lt;dev&gt;</code></td><td>Uploads firmware to ESP32, Arduino UNO, or RP2040.</td></tr>
+              <tr><td><code>loom test</code></td><td>Runs all <code>Test "description"</code> blocks across the workspace.</td></tr>
+              <tr><td><code>loom fmt [--check]</code></td><td>Formats source files to canonical Loom style (<code>if</code>, <code>else if</code>, <code>Pascal_Case</code>).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="targets" tabindex="-1">
+        <h2>Explore every target</h2>
+        <div class="cards">
+          <a class="card" href="learn.html">
+            <span class="card-title">Learn Loom (12 Lessons)</span>
+            <span class="card-meta">Complete beginner-to-expert tutorial covering every feature in the language.</span>
+          </a>
+          <a class="card" href="native.html">
+            <span class="card-title">Loom Native</span>
+            <span class="card-meta">File dot-notation, Net/TLS/HTTP1–3/QUIC/WSocket, JSON, Crypto, ASan/UBSan.</span>
+          </a>
+          <a class="card" href="esp32.html">
+            <span class="card-title">Loom-ESP (ESP32)</span>
+            <span class="card-meta">Zero-import BSP, dot-notation PWM/GPIO/ADC/I2C/SPI/UART, Wi-Fi, BLE, NVS, OTA.</span>
+          </a>
+          <a class="card" href="uno.html">
+            <span class="card-title">Loom-UNO (AVR)</span>
+            <span class="card-meta">ATmega328P firmware, SoftFloat, EEPROM, Watchdog, 2 KB SRAM gate.</span>
+          </a>
+          <a class="card" href="rp2040.html">
+            <span class="card-title">Loom-Pico (RP2040)</span>
+            <span class="card-meta">Dual-core Cortex-M0+, PIO state machines, SIO divider, DMA, USB-CDC.</span>
+          </a>
+          <a class="card" href="lasm.html">
+            <span class="card-title">Loom-LASM &amp; Inline</span>
+            <span class="card-meta">Inline LASM { ... } and standalone .lasm modules for 6 architectures.</span>
+          </a>
+        </div>
+      </section>
+
+      <div class="pager">
+        <span></span>
+        <a href="learn.html" style="text-align:right">
+          <small>Next</small>
+          <span>Complete Tutorials (12 Lessons)</span>
+        </a>
+      </div>
+    </main>
+
+    <aside class="toc-col" aria-label="On this page">
+      <div class="toc-sticky">
+        <p class="toc-title">On this page</p>
+        <a href="#why-loom">Why Loom exists</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#workspaces">Workspace management</a>
+        <a href="#targets">Explore every target</a>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('loom-docs-theme');
+  if (saved === 'dark' || saved === 'light') root.setAttribute('data-theme', saved);
+
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const syncBtn = () => {
+      const dark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      themeBtn.setAttribute('aria-pressed', String(dark));
+    };
+    syncBtn();
+    themeBtn.addEventListener('click', () => {
+      const isDark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      const next = isDark ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('loom-docs-theme', next);
+      syncBtn();
+    });
+  }
+
+  const menuBtn = document.getElementById('menu-btn');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+  }
+
+  const searchInput = document.getElementById('side-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      document.querySelectorAll('.side a.nav-link').forEach((a) => {
+        a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  }
+
+  const KW = /\b(Module|Import|Use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|While|Until|In|Min|Max|Exit|Skip|Match|When|Where|Ensure|Record|Enum|Unit|Constant|Address|Deref|Cast|As|Try|Fallback|With|and|or|not|AND|OR|NOT|XOR|Mod|LSL|LSR|Print|Print_Line|Write|Write_Line|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|Unsafe|Lock|Interrupt|Secret|Declassify|Zeroize|Comptime|Requires|No_Alloc|No_Panic|LASM|Pio_Program|Pio_Interrupt|Periodic|Drop|Move|Copy|Borrow|Unique|Wrapping|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Channel|Mutex|Atomic|Future|Smt_Pointer|Block_Pointer|Task_Handle|Low_Level|Architecture|Register|Preserve|Section|Naked|Export|Raw|OffsetOf|SizeOf|SysReg|CSR|Fence)\b/g;
+  const TY = /\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|File_Handle|No_Type)\b/g;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  document.querySelectorAll('code.l, code.lasm').forEach((el) => {
+    const src = el.textContent;
+    const re = /(\/\/.*|#.*)|("(?:[^"\\]|\\.)*")|(\b0[xX][0-9A-Fa-f_]+\b|\b0[bB][01_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(src))) {
+      const txt = m[0], e = esc(txt);
+      if (m[1]) out.push('<span class="tok-c">' + e + '</span>');
+      else if (m[2]) out.push('<span class="tok-s">' + e + '</span>');
+      else if (m[3]) out.push('<span class="tok-n">' + e + '</span>');
+      else if (m[4]) {
+        KW.lastIndex = 0; TY.lastIndex = 0;
+        if (KW.test(txt)) out.push('<span class="tok-k">' + e + '</span>');
+        else if (TY.test(txt)) out.push('<span class="tok-t">' + e + '</span>');
+        else out.push(e);
+      } else out.push(e);
+    }
+    el.innerHTML = out.join('');
+  });
+
+  document.querySelectorAll('pre').forEach((pre) => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.addEventListener('click', () => {
+      const code = pre.querySelector('code');
+      navigator.clipboard.writeText((code ? code.innerText : pre.innerText).trimEnd());
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+    pre.appendChild(btn);
+  });
+
+  const tocLinks = document.querySelectorAll('.toc-sticky a');
+  if (tocLinks.length) {
+    if (CSS.supports('scroll-target-group: auto')) {
+      const sync = () => {
+        const cur = document.querySelector('.toc-sticky a:target-current');
+        tocLinks.forEach((l) => l.setAttribute('aria-current', l === cur ? 'true' : 'false'));
+      };
+      sync();
+      document.addEventListener('scrollend', sync);
+    } else {
+      const sections = Array.from(tocLinks).map((l) => document.getElementById(l.getAttribute('href').slice(1))).filter(Boolean);
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = entry.target.id;
+            tocLinks.forEach((l) => {
+              const active = l.getAttribute('href') === '#' + id;
+              l.classList.toggle('target-current', active);
+              l.setAttribute('aria-current', String(active));
+            });
+          }
+        });
+      }, { rootMargin: '-25% 0px -65% 0px', threshold: 0 });
+      sections.forEach((s) => obs.observe(s));
+    }
+  }
+})();
+</script>
+</body>
+</html>

@@ -72,6 +72,8 @@ struct Type {
     bool hasExplicitSize = false;
     std::shared_ptr<Type> pointeeType = nullptr;
     bool isVolatile = false;
+    bool isSecret = false;
+    std::map<std::string, int> unitDims;
     std::shared_ptr<Type> errorType = nullptr;
     std::vector<Type> paramTypes;
     std::shared_ptr<Type> keyType = nullptr;
@@ -200,7 +202,7 @@ struct Type {
     bool operator==(const Type& o) const {
         if (kind == TypeKind::NullType && (o.kind == TypeKind::Pointer || o.kind == TypeKind::BlockPointer)) return true;
         if ((kind == TypeKind::Pointer || kind == TypeKind::BlockPointer) && o.kind == TypeKind::NullType) return true;
-        if (kind != o.kind || bits != o.bits || name != o.name || enumSigned != o.enumSigned)
+        if (kind != o.kind || bits != o.bits || name != o.name || enumSigned != o.enumSigned || unitDims != o.unitDims)
             return false;
         if (isUnique && o.isUnique && uniqueId != o.uniqueId)
             return false;
@@ -264,20 +266,33 @@ struct Type {
     }
 };
 std::string typeName(Type t) {
-    std::string prefix = t.isVolatile ? "volatile " : "";
+    std::string prefix = (t.isSecret ? "Secret " : "") + std::string(t.isVolatile ? "volatile " : "");
+    std::string unitSuffix;
+    if (!t.unitDims.empty()) {
+        unitSuffix = " [";
+        bool first = true;
+        for (const auto& [u, p] : t.unitDims) {
+            if (p == 0) continue;
+            if (!first) unitSuffix += "*";
+            first = false;
+            unitSuffix += u;
+            if (p != 1) unitSuffix += "^" + std::to_string(p);
+        }
+        unitSuffix += "]";
+    }
     if (t.errorType) {
         Type base = t;
         base.errorType = nullptr;
         return prefix + typeName(base) + " or " + typeName(*t.errorType);
     }
     if (t.kind == TypeKind::Boolean)
-        return prefix + "Boolean";
+        return prefix + "Boolean" + unitSuffix;
     if (t.kind == TypeKind::Signed)
-        return prefix + "Signed_" + std::to_string(t.bits);
+        return prefix + "Signed_" + std::to_string(t.bits) + unitSuffix;
     if (t.kind == TypeKind::Unsigned)
-        return prefix + "Unsigned_" + std::to_string(t.bits);
+        return prefix + "Unsigned_" + std::to_string(t.bits) + unitSuffix;
     if (t.kind == TypeKind::Float)
-        return prefix + "Float_" + std::to_string(t.bits);
+        return prefix + "Float_" + std::to_string(t.bits) + unitSuffix;
     if (t.kind == TypeKind::String) return prefix + "String";
     if (t.kind == TypeKind::Character) return prefix + "Character";
     if (t.kind == TypeKind::Enum) return prefix + t.name;

@@ -1,664 +1,258 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RP2040 Complete Guide · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter topics…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html">Getting started</a><a href="learn.html">Learn Loom</a><a href="rp2040.html" class="on">RP2040 Tutorials</a><a class="sub" href="#how-to-write">How to Write Loom Code</a><a class="sub" href="#gpio">1 · GPIO (Gpio.Pin)</a><a class="sub" href="#time">2 · Time &amp; Alarms</a><a class="sub" href="#usb-cdc">3 · USB-CDC Serial</a><a class="sub" href="#uart">4 · UART (Uart.Port)</a><a class="sub" href="#spi">5 · SPI (Spi.Device)</a><a class="sub" href="#i2c">6 · I2C (I2c.Bus)</a><a class="sub" href="#pwm">7 · PWM (Pwm.Output)</a><a class="sub" href="#adc">8 · ADC (Adc.Input)</a><a class="sub" href="#dma">9 · DMA (Dma.Stream)</a><a class="sub" href="#watchdog">10 · Watchdog</a><a class="sub" href="#rtc">11 · Real-Time Clock</a><a class="sub" href="#multicore">12 · Dual-Core (Multicore)</a><a class="sub" href="#sync">13 · Sync (Mutex/Channel/Spinlock)</a><a class="sub" href="#sio">14 · SIO Hardware Divider</a><a class="sub" href="#interp">15 · Interpolator (Interp)</a><a class="sub" href="#pio">16 · Programmable I/O (PIO)</a><a class="sub" href="#clock">17 · Clocks &amp; PLL</a><a class="sub" href="#system">18 · System, IRQs &amp; Sleep</a><a class="sub" href="#thread">19 · Cooperative Threads</a><a class="sub" href="#crash">20 · Crash Diagnostics</a><a class="sub" href="#rp2040-mmio">21 · Low-Level MMIO (RP2040)</a><a class="sub" href="#flash">22 · QSPI Flash (Flash.Region)</a><a class="sub" href="#safety">23 · Safety-Critical &amp; WCET</a><a class="sub" href="#flashing">24 · Building &amp; Flashing</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler &amp; targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>RP2040 Complete Beginner Guide</h1><p class="lead">Everything you need to write bare-metal Raspberry Pi Pico firmware in Loom: how Loom code is structured, how every peripheral object works, what each function does, and clean runnable examples for all 21 hardware modules.</p>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loom-Pico (RP2040) · Loomverse</title>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
 
-<h2 id="how-to-write">How to Write Loom RP2040 Code</h2>
-<p>Loom compiles directly to bare-metal ARM Cortex-M0+ machine code with zero operating system overhead. Every RP2040 hardware module is <b>built into the standard library</b>, so you never need to write <code>Import Gpio</code> or <code>Import Time</code>.</p>
+<header class="site-header">
+  <div class="header-left">
+    <a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loomverse<span class="brand-ver">v1.7.0</span></a>
+    <nav class="header-nav" aria-label="Top navigation">
+      <a href="index.html">Overview</a>
+      <a href="learn.html">Tutorials</a>
+      <a href="native.html">Native</a>
+      <a href="esp32.html">ESP32</a>
+      <a href="uno.html">UNO</a>
+      <a class="active" href="rp2040.html">Pico</a>
+      <a href="lasm.html">LASM</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+  <div class="header-actions">
+    <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <button id="menu-btn" class="menu-btn" type="button" aria-label="Toggle sidebar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      Menu
+    </button>
+  </div>
+</header>
 
-<h3>1. Anatomy of a Loom Program</h3>
-<p>Every Loom source file starts with a <code>Module</code> name and defines functions/procedures using <code>Block</code>. Variables are declared inside <code>Declares</code> and executable code goes inside <code>Implements</code>:</p>
+<div class="shell">
+  <nav class="side" aria-label="Documentation">
+    <input id="side-search" class="side-search" type="search" placeholder="Filter pages…" aria-label="Filter pages">
+    <div class="nav-group">
+      <p class="nav-label">Start here</p>
+      <a class="nav-link" href="index.html">Overview &amp; Workspaces</a>
+      <a class="nav-link" href="start.html">Quick Start</a>
+      <a class="nav-link" href="learn.html">Complete Tutorials (12 Lessons)</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Targets &amp; Toolchains</p>
+      <a class="nav-link" href="native.html">Loom Native (Desktop &amp; Server)</a>
+      <a class="nav-link" href="esp32.html">Loom-ESP (ESP32)</a>
+      <a class="nav-link" href="uno.html">Loom-UNO (Arduino AVR)</a>
+      <a class="nav-link active" aria-current="page" href="rp2040.html">Loom-Pico (RP2040)</a>
+      <a class="nav-link" href="lasm.html">Loom-LASM &amp; Inline Assembly</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Reference</p>
+      <a class="nav-link" href="reference.html">Grammar, Syntax &amp; Style</a>
+      <a class="nav-link" href="internals.html">Compiler &amp; Verifiers</a>
+    </div>
+  </nav>
+
+  <div class="main-wrap">
+    <main id="main" class="article-col">
+      <span class="eyebrow">RP2040 Toolchain</span>
+      <h1>Loom-Pico (Raspberry Pi Pico / RP2040)</h1>
+      <p class="lead">Loom-Pico targets the dual-core ARM Cortex-M0+ (<code>thumbv6m-none-eabi</code>) with 264 KB SRAM, USB-CDC serial console, dual-core <code>Spawn</code> onto <code>Core_0</code> / <code>Core_1</code>, SIO 8-cycle hardware dividers, and the <code>Pio_Program</code> DSL.</p>
+
+      <section id="setup" tabindex="-1">
+        <h2>Workspace setup &amp; UF2 flashing</h2>
+<pre><code class="sh">loom new pico_blink --toolchain rp2040
+cd pico_blink
+loom build
+loom flash</code></pre>
+      </section>
+
+      <section id="bsp" tabindex="-1">
+        <h2>Zero-Import RP2040 BSP</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Category</th><th>Modules</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>GPIO &amp; Peripherals</td><td><code>RP2040</code>, <code>GPIO</code>, <code>PWM</code>, <code>ADC</code>, <code>I2C</code>, <code>SPI</code>, <code>UART</code></td></tr>
+              <tr><td>RP2040 Hardware</td><td><code>PIO</code>, <code>SIO</code> (8-cycle HW div), <code>Interp</code>, <code>DMA</code>, <code>USB_CDC</code></td></tr>
+              <tr><td>Dual-Core &amp; Timing</td><td><code>Multicore</code>, <code>Thread</code>, <code>Sync</code>, <code>Clock</code>, <code>RTC</code>, <code>Time</code>, <code>Watchdog</code>, <code>Crash</code></td></tr>
+              <tr><td>Math</td><td><code>Math</code>, <code>SoftFloat</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tutorial-multicore" tabindex="-1">
+        <h2>Hands-on: Dual-Core Tasks + Dot-Notation GPIO</h2>
 <pre><code class="l">Module Main
 
-Block Main
+Block Led_Task
 Declares
-    LED : Gpio.Pin = 25          # Declare a GPIO pin handle (pin 25 = onboard LED)
-    Counter : Unsigned_32 = 0    # 32-bit unsigned integer initialized to 0
-Implements
-    LED.Init_Output()            # Step 1: Initialize the hardware object
-    Loop
-        LED.Toggle()             # Step 2: Use clean dot-notation methods
-        Counter = Counter + 1
-        Time.Sleep_MS(500)
-    End Loop
-End Main</code></pre>
-
-<h3>2. The Uniform Peripheral Pattern: Declare → Init → Use</h3>
-<p>Every hardware peripheral in Loom follows the exact same 3-step lifecycle:</p>
-<ol>
-  <li><b>Declare a handle</b> of that peripheral's type: <code>LED : Pwm.Output</code>, <code>Pot : Adc.Input</code>, <code>Bus : I2c.Bus</code>, <code>Serial : Uart.Port</code>.</li>
-  <li><b>Initialize it with <code>.Init(...)</code></b>: Loom automatically unresets the hardware block, picks the right hardware controller (<code>UART0/1</code>, <code>I2C0/1</code>, <code>SPI0/1</code>, PWM slice, ADC channel, or free DMA/PIO slot) from your pins, and sets up clocks.</li>
-  <li><b>Call dot-notation methods</b> on the handle (<code>LED.Set_Duty(50)</code>, <code>Pot.Read_MV()</code>, <code>Bus.Probe(0x3C)</code>), and optionally call <code>.Deinit()</code> when finished to release pins and power down the peripheral.</li>
-</ol>
-
-<h3>3. Error Handling (<code>try</code>, <code>or</code>, and <code>_ =</code>)</h3>
-<p>Functions that validate pins or talk to external devices return a result-or-error union (for example, <code>Signed_32 or I2c_Error</code>). You handle them cleanly in three ways:</p>
-<ul>
-  <li><code>try Bus.Init(Gpio.Pin_4, Gpio.Pin_5, 400000)</code> — unwraps the success value or propagates the error out of the current block.</li>
-  <li><code>_ = Pot.Init(Gpio.Pin_26)</code> — explicitly discards the status when you know the pins are valid.</li>
-  <li><code>Val = try Bus.Read_Reg(0x68, 0x75) or 0</code> — unwraps the value or uses <code>0</code> as a fallback if an error occurs (works in any block, including <code>Main</code>).</li>
-</ul>
-
-<h3>4. Fixed-Width Types &amp; 1-Based Buffers</h3>
-<p>Embedded code requires exact bit widths: <code>Unsigned_8</code> (byte), <code>Unsigned_16</code>, <code>Unsigned_32</code>, <code>Unsigned_64</code>, <code>Signed_32</code>, and <code>Boolean</code>. Arrays and Slices in Loom are <b>1-based</b>: an array <code>Buf : Unsigned_8 Array[4]</code> has elements <code>Buf[1]</code> through <code>Buf[4]</code>, and is passed to bulk I/O functions as a slice <code>Buf[1..4]</code>.</p>
-
-<h2 id="gpio">1 · GPIO Pin Control (<code>Gpio.Pin</code>)</h2>
-<p>The <code>Gpio</code> module controls the 30 multi-function GPIO pins (0–29). The onboard Raspberry Pi Pico LED is pin 25 (<code>Gpio.LED</code> or <code>25</code>).</p>
-<table>
-  <tr><th>Symbol / Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Gpio.LED</code>, <code>Gpio.Pin_0..Pin_29</code></td><td>—</td><td><code>Gpio.Pin</code></td><td>Predefined pin constants. You can also write <code>LED : Gpio.Pin = 25</code>.</td></tr>
-  <tr><td><code>pin.Init_Output()</code></td><td>—</td><td><code>Void</code></td><td>Configures the pin as a digital push-pull output starting LOW.</td></tr>
-  <tr><td><code>pin.Init_Output_State(high)</code></td><td><code>Boolean</code></td><td><code>Void</code></td><td>Configures the pin as a digital output with an explicit initial state.</td></tr>
-  <tr><td><code>pin.Init_Input(pull)</code></td><td><code>Gpio.Pull</code></td><td><code>Void</code></td><td>Configures as input with <code>Gpio.Pull.Up</code>, <code>Down</code>, or <code>None</code>.</td></tr>
-  <tr><td><code>pin.Init_Function(fn)</code></td><td><code>Gpio.Function</code></td><td><code>Signed_32 or Gpio_Error</code></td><td>Assigns pin mux (<code>SIO</code>, <code>SPI</code>, <code>UART</code>, <code>I2C</code>, <code>PWM</code>, <code>PIO0</code>, <code>PIO1</code>) and reserves the pin.</td></tr>
-  <tr><td><code>pin.Set_Pulls(pull)</code></td><td><code>Gpio.Pull</code></td><td><code>Signed_32 or Gpio_Error</code></td><td>Changes the internal pull-up/pull-down resistor state.</td></tr>
-  <tr><td><code>pin.High()</code> / <code>pin.Low()</code></td><td>—</td><td><code>Void</code></td><td>Sets an output pin to 3.3V (HIGH) or 0V (LOW) in a single SIO write.</td></tr>
-  <tr><td><code>pin.Write(state)</code></td><td><code>Boolean</code></td><td><code>Void</code></td><td>Drives the pin HIGH when <code>True</code>, LOW when <code>False</code>.</td></tr>
-  <tr><td><code>pin.Toggle()</code></td><td>—</td><td><code>Void</code></td><td>Atomically flips the output pin state using SIO hardware XOR.</td></tr>
-  <tr><td><code>pin.Read()</code></td><td>—</td><td><code>Boolean</code></td><td>Reads the current digital logic level on the pin.</td></tr>
-  <tr><td><code>pin.On_Rising</code> / <code>On_Falling</code> / <code>On_Change</code></td><td><code>Block_Pointer()</code></td><td><code>Void</code></td><td>Attaches an edge-triggered interrupt handler to this pin (auto-clears IRQ flags).</td></tr>
-  <tr><td><code>pin.Disable_IRQ()</code></td><td>—</td><td><code>Void</code></td><td>Disables edge interrupts and detaches the handler for this pin.</td></tr>
-  <tr><td><code>pin.Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Disables output driver, releases reservation, and resets pin to high-Z.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    LED    : Gpio.Pin = 25
-    Button : Gpio.Pin = 15
+    LED : GPIO.Pin = 25
 Implements
     LED.Init_Output()
-    Button.Init_Input(Gpio.Pull.Up)
+    Loop
+        LED.Set(True)
+        Time.Delay_MS(250)
+        LED.Set(False)
+        Time.Delay_MS(250)
+    End Loop
+End Led_Task
+
+Block Main
+Declares
+    Tick : Unsigned_32 = 0
+Implements
+    USB_CDC.Init()
+    Spawn Led_Task() Core_1
 
     Loop
-        If Not Button.Read()
-            LED.High()
-        Else
-            LED.Low()
-        End If
-        Time.Sleep_MS(20)
+        Tick = Wrapping(Tick + 1)
+        Print("Core_0 heartbeat: &lt;Tick&gt;")
+        Time.Delay_MS(1000)
     End Loop
 End Main</code></pre>
+      </section>
 
-<h2 id="time">2 · Timers, Sleep &amp; Hardware Alarms (<code>Time</code>, <code>Time.Alarm</code>)</h2>
-<p>The RP2040 has a 64-bit 1 MHz hardware microsecond timer (which never overflows for 584,000 years) plus 4 independent hardware alarm channels (<code>0..3</code>).</p>
-<table>
-  <tr><th>Symbol / Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Time.Now_US()</code></td><td>—</td><td><code>Unsigned_64</code></td><td>Reads the full 64-bit microsecond counter since boot (atomic high/low read).</td></tr>
-  <tr><td><code>Time.Now_US_32()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Reads the lower 32 bits of the microsecond counter (fast single-register read).</td></tr>
-  <tr><td><code>Time.Now_MS()</code></td><td>—</td><td><code>Unsigned_64</code></td><td>Returns milliseconds elapsed since boot.</td></tr>
-  <tr><td><code>Time.Sleep_US(us)</code></td><td><code>Unsigned_64</code></td><td><code>Void</code></td><td>Blocks accurately for <code>us</code> microseconds.</td></tr>
-  <tr><td><code>Time.Sleep_MS(ms)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Blocks accurately for <code>ms</code> milliseconds.</td></tr>
-  <tr><td><code>alarm.Init(id)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Binds a <code>Time.Alarm</code> handle to hardware alarm <code>0..3</code>.</td></tr>
-  <tr><td><code>alarm.Arm_US(us)</code> / <code>Arm_MS(ms)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Arms the alarm to fire <code>us</code> microseconds or <code>ms</code> milliseconds from now.</td></tr>
-  <tr><td><code>alarm.Arm_At(target_us)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Arms the alarm for an absolute 32-bit microsecond timestamp.</td></tr>
-  <tr><td><code>alarm.Is_Fired()</code></td><td>—</td><td><code>Boolean</code></td><td>Returns <code>True</code> once the alarm deadline has been reached.</td></tr>
-  <tr><td><code>alarm.On_Fire(handler)</code> / <code>Disable_IRQ()</code></td><td><code>Block_Pointer()</code> / —</td><td><code>Void</code></td><td>Attaches or detaches a hardware timer interrupt callback for this alarm.</td></tr>
-  <tr><td><code>alarm.Clear()</code></td><td>—</td><td><code>Void</code></td><td>Clears the alarm interrupt flag and disarms it.</td></tr>
-</table>
+      <section id="tutorial-pio" tabindex="-1">
+        <h2>Hands-on: Programmable I/O (<code>Pio_Program</code>)</h2>
 <pre><code class="l">Module Main
 
-Block Main
-Declares
-    T_Start : Unsigned_64
-    Elapsed : Unsigned_64
-    Al      : Time.Alarm
-Implements
-    T_Start = Time.Now_US()
-    Time.Sleep_MS(10)
-    Elapsed = Time.Now_US() - T_Start
-    Print("Elapsed us: &lt;Elapsed&gt;\n")
-
-    Al.Init(0)
-    Al.Arm_MS(250)
-    Loop while (Not Al.Is_Fired())
-        Time.Sleep_MS(1)
-    End Loop
-    Al.Clear()
-End Main</code></pre>
-
-<h2 id="usb-cdc">3 · USB-CDC Serial Console (<code>Usb_Cdc.Serial</code>)</h2>
-<p>The runtime includes a built-in USB-CDC serial driver. Declare a <code>Usb_Cdc.Serial</code> handle and call <code>.Init()</code> just like <code>Uart.Port</code>, <code>I2c.Bus</code>, and <code>Spi.Device</code>.</p>
-<table>
-  <tr><th>Method / Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>usb.Init()</code> / <code>Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Initializes or deinitializes the USB-CDC serial handle.</td></tr>
-  <tr><td><code>usb.Is_Configured()</code></td><td>—</td><td><code>Boolean</code></td><td>Returns <code>True</code> when a host PC has enumerated and opened the USB serial port.</td></tr>
-  <tr><td><code>usb.Wait_Connected()</code> / <code>Wait_Connected_Timeout_MS(ms)</code></td><td>— / <code>Unsigned_32</code></td><td><code>Void</code> / <code>Boolean</code></td><td>Waits until a serial monitor connects (indefinitely or with timeout).</td></tr>
-  <tr><td><code>usb.Available()</code> / <code>Is_Readable()</code> / <code>Is_Writable()</code></td><td>—</td><td><code>Unsigned_32</code> / <code>Boolean</code></td><td>Checks unread RX byte count or port readiness.</td></tr>
-  <tr><td><code>usb.Write_Byte(b)</code> / <code>Read_Byte()</code> / <code>Try_Read_Byte()</code></td><td><code>Unsigned_8</code> / —</td><td><code>Void</code> / <code>Unsigned_8</code></td><td>Writes or reads a single byte (blocking or non-blocking).</td></tr>
-  <tr><td><code>usb.Write_Str(s)</code> / <code>Write_Line(s)</code></td><td><code>String</code></td><td><code>Void</code></td><td>Writes a string (or string + <code>\r\n</code>) over USB-CDC.</td></tr>
-  <tr><td><code>usb.Write(buf)</code> / <code>Read(buf)</code></td><td><code>Slice[Unsigned_8]</code></td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Bulk writes or reads into a byte slice.</td></tr>
-  <tr><td><code>Usb_Cdc.Set_Output_Sink(s)</code> / <code>Get_Output_Sink()</code></td><td><code>Output_Sink</code></td><td><code>Void</code> / <code>Output_Sink</code></td><td>Routes <code>Print(...)</code> to <code>USB</code>, <code>UART0</code>, <code>UART1</code>, or <code>None</code>.</td></tr>
-</table>
-<pre><code class="l">Module Main
+Pio_Program Square_Wave
+    Set Pins, 1 [1]
+    Set Pins, 0 [1]
+End Square_Wave
 
 Block Main
-Declares
-    Usb     : Usb_Cdc.Serial
-    Byte_In : Unsigned_8
 Implements
-    Usb.Init()
+    PIO.Load_And_Start(0, 0, 15, Square_Wave)
     Loop
-        If Usb.Is_Configured() And Usb.Is_Readable()
-            Byte_In = Usb.Read_Byte()
-            Usb.Write_Byte(Byte_In)
-        End If
-        Time.Sleep_MS(10)
+        Time.Delay_MS(1000)
     End Loop
 End Main</code></pre>
+      </section>
 
-<h2 id="uart">4 · Hardware UART (<code>Uart.Port</code>)</h2>
-<p>Communicate with GPS modules, serial sensors, or USB-to-UART adapters. <code>port.Init(Tx, Rx, Baud)</code> automatically selects <code>UART0</code> or <code>UART1</code> from your TX/RX pins and configures baud rate divisors.</p>
-<table>
-  <tr><th>Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>port.Init(tx, rx, baud)</code></td><td><code>Gpio.Pin, Gpio.Pin, Unsigned_32</code></td><td><code>Signed_32 or Uart_Error</code></td><td>Auto-detects <code>UART0</code>/<code>UART1</code>, configures pins, and sets baud rate (8N1).</td></tr>
-  <tr><td><code>port.Init_Port(id, tx, rx, baud)</code></td><td><code>Uart_Port, Gpio.Pin, Gpio.Pin, Unsigned_32</code></td><td><code>Signed_32 or Uart_Error</code></td><td>Explicitly selects <code>Uart.Uart_Port.UART0</code> or <code>UART1</code>.</td></tr>
-  <tr><td><code>port.Set_Baud(baud)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Changes baud rate on an already-initialized port.</td></tr>
-  <tr><td><code>port.Is_Writable()</code> / <code>Is_Readable()</code></td><td>—</td><td><code>Boolean</code></td><td>Checks if TX FIFO has space or RX FIFO has data waiting.</td></tr>
-  <tr><td><code>port.Write_Byte(b)</code> / <code>Read_Byte()</code></td><td><code>Unsigned_8</code> / —</td><td><code>Void</code> / <code>Unsigned_8</code></td><td>Blocking single-byte send or receive.</td></tr>
-  <tr><td><code>port.Write_Str(s)</code> / <code>Write_Line(s)</code></td><td><code>String</code></td><td><code>Void</code></td><td>Sends a string (or string + <code>\r\n</code>).</td></tr>
-  <tr><td><code>port.Write(buf)</code> / <code>Read(buf)</code></td><td><code>Slice[Unsigned_8]</code></td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Bulk sends or fills a byte slice.</td></tr>
-  <tr><td><code>port.Flush()</code> / <code>Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Waits for TX shift register to empty / disables UART and releases pins.</td></tr>
-</table>
-<pre><code class="l">Module Main
+      <div class="pager">
+        <a href="uno.html"><small>Previous</small><span>Loom-UNO (Arduino AVR)</span></a>
+        <a href="lasm.html" style="text-align:right"><small>Next</small><span>Loom-LASM &amp; Inline Assembly</span></a>
+      </div>
+    </main>
 
-Block Main
-Declares
-    Serial : Uart.Port
-    Ch     : Unsigned_8
-Implements
-    _ = Serial.Init(Gpio.Pin_0, Gpio.Pin_1, 115200)
-    Serial.Write_Line("UART0 Online")
-    Loop
-        If Serial.Is_Readable()
-            Ch = Serial.Read_Byte()
-            Serial.Write_Byte(Ch)
-        End If
-        Time.Sleep_MS(5)
-    End Loop
-End Main</code></pre>
+    <aside class="toc-col" aria-label="On this page">
+      <div class="toc-sticky">
+        <p class="toc-title">On this page</p>
+        <a href="#setup">Setup &amp; UF2 flashing</a>
+        <a href="#bsp">Zero-import BSP</a>
+        <a href="#tutorial-multicore">Dual-core &amp; USB-CDC</a>
+        <a href="#tutorial-pio">PIO state machines</a>
+      </div>
+    </aside>
+  </div>
+</div>
 
-<h2 id="spi">5 · SPI Bus (<code>Spi.Device</code>)</h2>
-<p>High-speed synchronous serial for displays, SD cards, and flash chips. <code>dev.Init(Sck, Mosi, Miso, Baud)</code> auto-detects <code>SPI0</code> or <code>SPI1</code> from the clock pin.</p>
-<table>
-  <tr><th>Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>dev.Init(sck, mosi, miso, baud)</code></td><td><code>Gpio.Pin x3, Unsigned_32</code></td><td><code>Signed_32 or Spi_Error</code></td><td>Initializes SPI in <code>Mode_0</code> at <code>baud</code> Hz.</td></tr>
-  <tr><td><code>dev.Init_Mode(sck, mosi, miso, baud, mode)</code></td><td><code>..., Spi_Mode</code></td><td><code>Signed_32 or Spi_Error</code></td><td>Initializes with explicit <code>Mode_0..Mode_3</code> (CPOL/CPHA).</td></tr>
-  <tr><td><code>dev.Set_Frequency(baud)</code> / <code>Set_Mode(mode)</code></td><td><code>Unsigned_32</code> / <code>Spi_Mode</code></td><td><code>Void</code></td><td>Updates clock speed or SPI mode dynamically.</td></tr>
-  <tr><td><code>dev.Transfer_Byte(b)</code></td><td><code>Unsigned_8</code></td><td><code>Unsigned_8</code></td><td>Full-duplex: clocks out <code>b</code> and returns the simultaneously received byte.</td></tr>
-  <tr><td><code>dev.Write_Byte(b)</code> / <code>Read_Byte()</code></td><td><code>Unsigned_8</code> / —</td><td><code>Void</code> / <code>Unsigned_8</code></td><td>Convenience single-byte write or dummy-clock read.</td></tr>
-  <tr><td><code>dev.Transfer(tx, rx)</code></td><td><code>Slice[Unsigned_8] x2</code></td><td><code>Signed_32 or Spi_Error</code></td><td>Full-duplex bulk transfer between equal-length slices.</td></tr>
-  <tr><td><code>dev.Write(buf)</code> / <code>Read(buf)</code></td><td><code>Slice[Unsigned_8]</code></td><td><code>Void</code></td><td>Half-duplex bulk write or read.</td></tr>
-  <tr><td><code>dev.Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Disables SPI peripheral and releases GPIO pins.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Spi_Flash : Spi.Device
-    Cs        : Gpio.Pin = 17
-    Jedec     : Unsigned_8
-Implements
-    Cs.Init_Output_State(True)
-    _ = Spi_Flash.Init(Gpio.Pin_18, Gpio.Pin_19, Gpio.Pin_16, 1000000)
-
-    Cs.Low()
-    Spi_Flash.Write_Byte(0x9F)
-    Jedec = Spi_Flash.Read_Byte()
-    Cs.High()
-    Print("SPI JEDEC ID: &lt;Jedec&gt;\n")
-End Main</code></pre>
-
-<h2 id="i2c">6 · I2C Two-Wire Bus (<code>I2c.Bus</code>)</h2>
-<p>Connect OLEDs, IMUs, and environmental sensors over SDA/SCL. <code>bus.Init(Sda, Scl, Freq)</code> auto-detects <code>I2C0</code>/<code>I2C1</code>, enables internal pull-ups, and configures fast/standard mode timings.</p>
-<table>
-  <tr><th>Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>bus.Init(sda, scl, freq)</code></td><td><code>Gpio.Pin x2, Unsigned_32</code></td><td><code>Signed_32 or I2c_Error</code></td><td>Auto-detects <code>I2C0</code>/<code>I2C1</code>, enables pull-ups, sets bus speed (e.g. <code>400000</code>).</td></tr>
-  <tr><td><code>bus.Init_Port(id, sda, scl, freq)</code></td><td><code>I2c_Port, ...</code></td><td><code>Signed_32 or I2c_Error</code></td><td>Explicitly selects <code>I2C0</code> or <code>I2C1</code>.</td></tr>
-  <tr><td><code>bus.Set_Frequency(freq)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Updates I2C clock frequency.</td></tr>
-  <tr><td><code>bus.Probe(addr)</code></td><td><code>Unsigned_8</code></td><td><code>Boolean</code></td><td>Returns <code>True</code> if a device ACKs at 7-bit address <code>addr</code>.</td></tr>
-  <tr><td><code>bus.Write_Byte(addr, b)</code> / <code>Read_Byte(addr)</code></td><td><code>Unsigned_8, ...</code></td><td><code>Signed_32</code> / <code>Unsigned_8 or I2c_Error</code></td><td>Writes or reads a single byte to/from a 7-bit address.</td></tr>
-  <tr><td><code>bus.Write_Reg(addr, reg, val)</code></td><td><code>Unsigned_8 x3</code></td><td><code>Signed_32 or I2c_Error</code></td><td>Writes <code>val</code> to register <code>reg</code> on device <code>addr</code>.</td></tr>
-  <tr><td><code>bus.Read_Reg(addr, reg)</code></td><td><code>Unsigned_8 x2</code></td><td><code>Unsigned_8 or I2c_Error</code></td><td>Reads 1 byte from register <code>reg</code> using a repeated START.</td></tr>
-  <tr><td><code>bus.Write(addr, buf)</code> / <code>Read(addr, buf)</code></td><td><code>Unsigned_8, Slice[Unsigned_8]</code></td><td><code>Signed_32 or I2c_Error</code></td><td>Writes or reads a slice of bytes.</td></tr>
-  <tr><td><code>bus.Write_Read(addr, tx, rx)</code></td><td><code>Unsigned_8, Slice x2</code></td><td><code>Signed_32 or I2c_Error</code></td><td>Combined write followed by repeated-START read.</td></tr>
-  <tr><td><code>bus.Write_Reg_Bytes</code> / <code>Read_Reg_Bytes</code></td><td><code>Unsigned_8, Unsigned_8, Slice</code></td><td><code>Signed_32 or I2c_Error</code></td><td>Writes or reads multiple consecutive register bytes.</td></tr>
-  <tr><td><code>bus.Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Disables I2C controller and releases SDA/SCL pins.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Bus    : I2c.Bus
-    WhoAmI : Unsigned_8
-Implements
-    _ = try Bus.Init(Gpio.Pin_4, Gpio.Pin_5, 400000) or -1
-    If Bus.Probe(0x68)
-        WhoAmI = try Bus.Read_Reg(0x68, 0x75) or 0
-        Print("MPU6050 ID: &lt;WhoAmI&gt;\n")
-    End If
-    Bus.Deinit()
-End Main</code></pre>
-
-<h2 id="pwm">7 · PWM Outputs (<code>Pwm.Output</code>)</h2>
-<p>Drive dimmable LEDs, motors, buzzers, and servos without manual clock-divider math. <code>Pwm.Output</code> automatically computes optimal <code>clkdiv</code> and <code>wrap</code> values from any target frequency and preserves your duty cycle when frequency changes.</p>
-<table>
-  <tr><th>Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>out.Init(pin)</code></td><td><code>Gpio.Pin</code></td><td><code>Signed_32 or Pwm_Error</code></td><td>Configures pin for PWM at 1000 Hz, 0% duty, and enables output.</td></tr>
-  <tr><td><code>out.Init_Freq(pin, freq_hz)</code></td><td><code>Gpio.Pin, Unsigned_32</code></td><td><code>Signed_32 or Pwm_Error</code></td><td>Initializes PWM at a specific frequency (e.g. <code>50</code> Hz for servos).</td></tr>
-  <tr><td><code>out.Set_Frequency(freq_hz)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Recomputes optimal clock divider &amp; TOP wrap, preserving duty cycle.</td></tr>
-  <tr><td><code>out.Set_Duty(percent)</code> / <code>Set_Duty_Float(pct)</code></td><td><code>Unsigned_32</code> / <code>Float_32</code></td><td><code>Void</code></td><td>Sets duty cycle from <code>0..100</code>% (integer or floating-point).</td></tr>
-  <tr><td><code>out.Set_Duty_X100(pct_x100)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>High-resolution duty from <code>0</code> to <code>10000</code> (e.g. <code>2550</code> = 25.50%).</td></tr>
-  <tr><td><code>out.Set_Duty_U16(duty)</code></td><td><code>Unsigned_16</code></td><td><code>Void</code></td><td>Full 16-bit duty cycle (<code>0..65535</code>).</td></tr>
-  <tr><td><code>out.Set_Pulse_US(us)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Sets exact high pulse width in microseconds (ideal for 1000–2000 µs servos).</td></tr>
-  <tr><td><code>out.Enable()</code> / <code>Disable()</code> / <code>Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Starts, pauses, or releases the PWM slice &amp; GPIO pin.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    LED   : Pwm.Output
-    Servo : Pwm.Output
-Implements
-    _ = LED.Init(Gpio.Pin_25)
-    LED.Set_Frequency(1000)
-    LED.Set_Duty(50)
-
-    _ = Servo.Init_Freq(Gpio.Pin_15, 50)
-    Servo.Set_Pulse_US(1500)   # Center servo (1.5 ms pulse at 50 Hz)
-End Main</code></pre>
-
-<h2 id="adc">8 · ADC &amp; Silicon Temperature (<code>Adc.Input</code>)</h2>
-<p>Measure analog voltages (0–3.3V) on pins 26–29 or read the RP2040's internal temperature sensor. <code>Adc.Input.Init(pin)</code> automatically powers on the ADC and maps the pin to its hardware channel.</p>
-<table>
-  <tr><th>Method / Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>in.Init(pin)</code></td><td><code>Gpio.Pin</code></td><td><code>Signed_32 or Adc_Error</code></td><td>Validates pin (<code>26..29</code>), enables ADC, and configures analog pad.</td></tr>
-  <tr><td><code>in.Read_Raw()</code></td><td>—</td><td><code>Unsigned_16</code></td><td>12-bit raw sample (<code>0..4095</code>).</td></tr>
-  <tr><td><code>in.Read_MV()</code> / <code>Read_Volts()</code></td><td>—</td><td><code>Unsigned_32</code> / <code>Float_32</code></td><td>Converted voltage in millivolts (<code>0..3300</code> mV) or Volts (<code>0.0..3.3</code> V).</td></tr>
-  <tr><td><code>in.Read_Percent()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Scaled percentage (<code>0..100</code>%).</td></tr>
-  <tr><td><code>in.Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Releases the analog pin.</td></tr>
-  <tr><td><code>Adc.Read_Temp_C()</code></td><td>—</td><td><code>Signed_32</code></td><td>Reads internal chip temperature in whole °C.</td></tr>
-  <tr><td><code>Adc.Read_Temp_Milli_C()</code></td><td>—</td><td><code>Signed_32</code></td><td>Reads internal chip temperature in milli-°C (e.g. <code>26450</code> = 26.45 °C).</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Pot    : Adc.Input
-    Mv     : Unsigned_32
-    Temp_C : Signed_32
-Implements
-    _ = Pot.Init(Gpio.Pin_26)
-    Mv = Pot.Read_MV()
-    Temp_C = Adc.Read_Temp_C()
-    Print("Pot: &lt;Mv&gt; mV | Chip Temp: &lt;Temp_C&gt; C\n")
-End Main</code></pre>
-
-<h2 id="dma">9 · Direct Memory Access (<code>Dma.Stream</code>)</h2>
-<p>Copy memory buffers or stream data to/from peripherals in the background without using CPU cycles. <code>stream.Init()</code> automatically claims a free DMA channel (<code>0..11</code>).</p>
-<table>
-  <tr><th>Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>ch.Init()</code></td><td>—</td><td><code>Signed_32 or Dma_Error</code></td><td>Unresets DMA and automatically claims the next free channel.</td></tr>
-  <tr><td><code>ch.Init_Channel(id)</code></td><td><code>Unsigned_32</code></td><td><code>Signed_32 or Dma_Error</code></td><td>Claims a specific DMA channel (<code>0..11</code>).</td></tr>
-  <tr><td><code>ch.Transfer_Slice(src, dst)</code> / <code>Transfer_Words_Slice</code></td><td><code>Slice</code> x2</td><td><code>Void</code></td><td>Safe, zero-<code>Unsafe</code> DMA copy between two byte or 32-bit word slices.</td></tr>
-  <tr><td><code>ch.Transfer_Bytes(src, dst, n)</code></td><td><code>Unsigned_32 x3</code></td><td><code>Void</code></td><td>Starts an 8-bit memory-to-memory DMA copy of <code>n</code> bytes.</td></tr>
-  <tr><td><code>ch.Transfer_Words(src, dst, n)</code></td><td><code>Unsigned_32 x3</code></td><td><code>Void</code></td><td>Starts a 32-bit memory-to-memory DMA copy of <code>n</code> words.</td></tr>
-  <tr><td><code>ch.Transfer_32(r, w, n, ir, iw)</code></td><td><code>Unsigned_32 x3, Boolean x2</code></td><td><code>Void</code></td><td>32-bit DMA transfer with independent read/write address increment flags.</td></tr>
-  <tr><td><code>ch.Transmit(peri, buf, n, dreq)</code></td><td><code>Unsigned_32 x3, Dreq</code></td><td><code>Void</code></td><td>Streams <code>n</code> bytes from memory to a peripheral paced by <code>Dreq</code>.</td></tr>
-  <tr><td><code>ch.Receive(peri, buf, n, dreq)</code></td><td><code>Unsigned_32 x3, Dreq</code></td><td><code>Void</code></td><td>Streams <code>n</code> bytes from a peripheral into memory paced by <code>Dreq</code>.</td></tr>
-  <tr><td><code>ch.Chain(next)</code></td><td><code>Dma.Stream</code></td><td><code>Void</code></td><td>Automatically triggers <code>next</code> DMA stream when this one completes.</td></tr>
-  <tr><td><code>ch.Is_Busy()</code> / <code>Wait()</code> / <code>Abort()</code> / <code>Deinit()</code></td><td>—</td><td><code>Boolean</code> / <code>Void</code></td><td>Checks status, blocks until done, aborts, or frees the channel.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Src : Unsigned_32 Array[8]
-    Dst : Unsigned_32 Array[8]
-    Ch  : Dma.Stream
-Implements
-    Src[1] = 42
-    _ = try Ch.Init() or -1
-    Ch.Transfer_Words_Slice(Src[1..8], Dst[1..8])
-    Ch.Wait()
-    Ch.Deinit()
-End Main</code></pre>
-
-<h2 id="watchdog">10 · Hardware Watchdog (<code>Watchdog</code>)</h2>
-<p>Automatically resets the RP2040 if your firmware hangs. Call <code>Feed()</code> periodically before the timeout expires.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Watchdog.Start(ms)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Enables the watchdog with <code>ms</code> timeout (pauses while debugger is attached).</td></tr>
-  <tr><td><code>Watchdog.Enable(ms, pause_dbg)</code></td><td><code>Unsigned_32, Boolean</code></td><td><code>Void</code></td><td>Enables watchdog with explicit debug-pause control.</td></tr>
-  <tr><td><code>Watchdog.Feed()</code></td><td>—</td><td><code>Void</code></td><td>Resets the watchdog countdown timer.</td></tr>
-  <tr><td><code>Watchdog.Caused_Reboot()</code></td><td>—</td><td><code>Boolean</code></td><td>Returns <code>True</code> if the last reset was triggered by the watchdog.</td></tr>
-  <tr><td><code>Watchdog.Set_Scratch(idx, val)</code> / <code>Get_Scratch(idx)</code></td><td><code>Unsigned_32, ...</code></td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Reads/writes persistent 32-bit scratch registers (<code>0..7</code>) that survive reset.</td></tr>
-  <tr><td><code>Watchdog.Reboot(pc, sp, delay_ms)</code></td><td><code>Unsigned_32 x3</code></td><td><code>Void</code></td><td>Forces a hardware watchdog reboot after <code>delay_ms</code>.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Implements
-    If Watchdog.Caused_Reboot()
-        Print("Recovered from watchdog reset!\n")
-    End If
-    Watchdog.Start(2000)
-    Loop
-        Time.Sleep_MS(500)
-        Watchdog.Feed()
-    End Loop
-End Main</code></pre>
-
-<h2 id="rtc">11 · Real-Time Clock (<code>Rtc</code>, <code>Rtc.DateTime</code>)</h2>
-<p>Tracks calendar year, month, day, day-of-week, hour, minute, and second in hardware.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Rtc.Init()</code></td><td>—</td><td><code>Void</code></td><td>Unresets and clocks the RTC peripheral (auto-called by <code>Rtc.Set</code>).</td></tr>
-  <tr><td><code>Rtc.Set(dt)</code></td><td><code>Rtc.DateTime</code></td><td><code>Void</code></td><td>Sets and starts the hardware calendar clock.</td></tr>
-  <tr><td><code>Rtc.Now()</code></td><td>—</td><td><code>Rtc.DateTime</code></td><td>Reads the current date and time.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    T : Rtc.DateTime
-Implements
-    T.Year = 2026
-    T.Month = 12
-    T.Day = 1
-    T.Hour = 12
-    Rtc.Set(T)
-    T = Rtc.Now()
-    Print("Year: &lt;T.Year&gt;\n")
-End Main</code></pre>
-
-<h2 id="multicore">12 · Dual-Core Execution (<code>Spawn</code> / <code>Join</code> &amp; <code>Multicore</code>)</h2>
-<p>Run tasks concurrently across both ARM Cortex-M0+ cores using Loom's built-in <code>Spawn</code> and <code>Join</code> keywords (with optional <code>on Core_0</code> or <code>on Core_1</code> pinning), or manage Core 1 and the inter-core hardware FIFO directly via <code>Multicore</code>.</p>
-<table>
-  <tr><th>Feature / Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Spawn Fn(args) [on Core_0/Core_1] [Priority N] [Period N ms|us] [Deadline N ms|us] [Stack Bytes]</code></td><td>call + optional RT clauses</td><td><code>Task_Handle[T]</code></td><td>Spawns a task onto the dual-core preemptive scheduler with optional core pinning, priority (<code>0..7</code>), periodic release, deadline monitoring, and stack budget.</td></tr>
-  <tr><td><code>Multicore.Wait_Period()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Sleeps until the next drift-free periodic release and returns cumulative deadline misses.</td></tr>
-  <tr><td><code>Join Handle [within ms]</code></td><td><code>Task_Handle[T]</code></td><td><code>T</code></td><td>Waits for the spawned task to finish (with optional timeout) and returns its result.</td></tr>
-  <tr><td><code>Cancel Handle</code></td><td><code>Task_Handle[T]</code></td><td><code>Void</code></td><td>Marks a running task as terminated.</td></tr>
-  <tr><td><code>Multicore.Core_ID()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Returns <code>0</code> on Core 0 or <code>1</code> on Core 1.</td></tr>
-  <tr><td><code>Multicore.FIFO_Push(val)</code> / <code>FIFO_Pop()</code></td><td><code>Unsigned_32</code> / —</td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Blocking push/pop on the 32-bit inter-core hardware FIFO.</td></tr>
-  <tr><td><code>FIFO_Try_Push</code> / <code>FIFO_Try_Pop</code></td><td><code>Unsigned_32</code> / —</td><td><code>Boolean</code> / <code>Unsigned_32 or Multicore_Error</code></td><td>Non-blocking FIFO push and pop.</td></tr>
-  <tr><td><code>FIFO_Push_Timeout_US</code> / <code>FIFO_Pop_Timeout_US</code></td><td><code>..., Timeout_Us</code></td><td><code>Boolean</code> / <code>Unsigned_32 or Multicore_Error</code></td><td>Timeout-bounded inter-core FIFO push and pop.</td></tr>
-  <tr><td><code>FIFO_Rvalid()</code> / <code>FIFO_Wready()</code> / <code>FIFO_Drain()</code></td><td>—</td><td><code>Boolean</code> / <code>Void</code></td><td>Checks FIFO status or drains unread words.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Compute Takes
-    X : Unsigned_32
-Produces Unsigned_32
-Implements
-    Give X * 2
-End Compute
-
-Block Main
-Declares
-    Task1  : Task_Handle[Unsigned_32]
-    Result : Unsigned_32
-Implements
-    Task1 = Spawn Compute(21) on Core_1
-    Result = Join Task1
-    Print("Core 1 computed: &lt;Result&gt;\n")
-End Main</code></pre>
-
-<h2 id="sync">13 · Synchronization (<code>Sync.Mutex</code>, <code>Channel</code>, <code>Spinlock</code>)</h2>
-<p>Share data safely across tasks and CPU cores using cooperative mutexes, bounded message channels, and RP2040 hardware spinlocks.</p>
-<table>
-  <tr><th>Type / Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Mutex.Init()</code> / <code>Acquire()</code> / <code>Unlock()</code></td><td>—</td><td><code>Void</code></td><td>Priority-ordered wait queue with transitive priority inheritance across nested locks.</td></tr>
-  <tr><td><code>Channel.Init(cap)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Initializes a bounded FIFO channel (capacity up to 16 words).</td></tr>
-  <tr><td><code>Channel.Send(v)</code> / <code>Try_Send(v)</code></td><td><code>Unsigned_32</code></td><td><code>Boolean</code></td><td>Sends a 32-bit value (blocking or non-blocking).</td></tr>
-  <tr><td><code>Channel.Receive()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Receives the next 32-bit value from the channel.</td></tr>
-  <tr><td><code>Channel.Count()</code> / <code>Is_Empty()</code> / <code>Is_Full()</code></td><td>—</td><td><code>Unsigned_32</code> / <code>Boolean</code></td><td>Inspects channel occupancy.</td></tr>
-  <tr><td><code>Spinlock.Init(id)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Binds to hardware spinlock <code>0..31</code>.</td></tr>
-  <tr><td><code>Spinlock.Acquire()</code> / <code>Try_Acquire()</code> / <code>Unlock()</code> / <code>Deinit()</code></td><td>—</td><td><code>Void</code> / <code>Boolean</code></td><td>Atomic multi-core hardware spinlock operations.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Lock : Sync.Mutex
-    Spin : Sync.Spinlock
-Implements
-    Lock.Init()
-    Lock.Acquire()
-    Lock.Unlock()
-
-    Spin.Init(0)
-    Spin.Acquire()
-    Spin.Unlock()
-End Main</code></pre>
-
-<h2 id="sio">14 · SIO Hardware Divider (<code>Sio</code>)</h2>
-<p>The RP2040's Single-Cycle I/O block includes a dedicated 32-bit hardware divider that computes both quotient and remainder in 8 clock cycles.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Sio.Core_ID()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Returns current CPU core (<code>0</code> or <code>1</code>).</td></tr>
-  <tr><td><code>Sio.Div_Blocking_Unsigned(a, b)</code></td><td><code>Unsigned_32 x2</code></td><td><code>Unsigned_32</code></td><td>Computes <code>a / b</code> in 8 cycles (remainder stays in <code>Div_Remainder()</code>).</td></tr>
-  <tr><td><code>Sio.Div_Blocking_Signed(a, b)</code></td><td><code>Signed_32 x2</code></td><td><code>Signed_32</code></td><td>Signed 32-bit 8-cycle hardware division.</td></tr>
-  <tr><td><code>Sio.Div_Start_Unsigned(a, b)</code> / <code>Div_Start_Signed(a, b)</code></td><td><code>Unsigned_32</code> / <code>Signed_32</code></td><td><code>Void</code></td><td>Starts division asynchronously so CPU can do 8 cycles of work before reading.</td></tr>
-  <tr><td><code>Sio.Div_Result()</code> / <code>Div_Remainder()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Reads hardware quotient or remainder register.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Q : Unsigned_32
-    R : Unsigned_32
-Implements
-    Q = Sio.Div_Blocking_Unsigned(100000, 37)
-    R = Sio.Div_Remainder()
-    Print("100000 / 37 = &lt;Q&gt; rem &lt;R&gt;\n")
-End Main</code></pre>
-
-<h2 id="interp">15 · Hardware Interpolator (<code>Interp.Interpolator</code>)</h2>
-<p>Each Cortex-M0+ core has two hardware interpolators (<code>Unit_0</code>, <code>Unit_1</code>) for single-cycle linear blending, table lookups, and fixed-point math.</p>
-<table>
-  <tr><th>Method</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>itp.Init(unit)</code></td><td><code>Interp.Unit_Id</code></td><td><code>Void</code></td><td>Binds to <code>Unit_0</code> or <code>Unit_1</code>.</td></tr>
-  <tr><td><code>itp.Blend(a, b, alpha)</code></td><td><code>Unsigned_32 x3</code></td><td><code>Unsigned_32</code></td><td>Single-cycle hardware alpha blend (<code>alpha</code> 0..255).</td></tr>
-  <tr><td><code>itp.Linear_Interp(x0, y0, x1, y1, x)</code></td><td><code>Unsigned_32 x5</code></td><td><code>Unsigned_32</code></td><td>Hardware linear interpolation between two points.</td></tr>
-  <tr><td><code>itp.Table_Lookup(base, idx, shift)</code></td><td><code>Unsigned_32 x3</code></td><td><code>Unsigned_32</code></td><td>Hardware shifted table address calculation.</td></tr>
-  <tr><td><code>itp.Fixed_Point_Mul(a, b, frac_bits)</code></td><td><code>Unsigned_32 x3</code></td><td><code>Unsigned_32</code></td><td>Fixed-point multiply shifted by <code>frac_bits</code>.</td></tr>
-  <tr><td><code>Set_Accum</code> / <code>Get_Accum</code> / <code>Set_Base</code> / <code>Set_Ctrl</code> / <code>Pop_Full</code> / <code>Peek_Full</code></td><td><code>Lane, Unsigned_32</code></td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Direct lane accumulator, base, control, and result access.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Itp : Interp.Interpolator
-    Val : Unsigned_32
-Implements
-    Itp.Init(Interp.Unit_Id.Unit_0)
-    Val = Itp.Blend(0, 255, 128)
-    Print("50% blend: &lt;Val&gt;\n")
-End Main</code></pre>
-
-<h2 id="pio">16 · Programmable I/O (<code>Pio.State_Machine</code> &amp; <code>Pio_Program</code>)</h2>
-<p>Create custom bit-level hardware protocols (WS2812B LEDs, I2S audio, stepper pulses) on 8 independent state machines using Loom's built-in <code>Pio_Program</code> DSL.</p>
-<table>
-  <tr><th>Method / Helper</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>sm.Init(prog, pin, count, freq)</code></td><td><code>Pio_Program, Gpio.Pin, Unsigned_32 x2</code></td><td><code>Signed_32 or Pio_Error</code></td><td>Auto-claims a free SM, loads <code>prog</code>, maps pins, and sets frequency.</td></tr>
-  <tr><td><code>sm.Init_At(unit, sm, prog, pin, count, freq)</code></td><td><code>Unsigned_32 x2, ...</code></td><td><code>Signed_32 or Pio_Error</code></td><td>Initializes a specific PIO unit (<code>0..1</code>) and SM (<code>0..3</code>).</td></tr>
-  <tr><td><code>sm.Set_Frequency(hz)</code> / <code>Set_Clkdiv(i, f)</code></td><td><code>Unsigned_32</code> / <code>Unsigned_16, Unsigned_8</code></td><td><code>Void</code></td><td>Sets state machine execution clock rate.</td></tr>
-  <tr><td><code>sm.Enable()</code> / <code>Disable()</code> / <code>Restart()</code></td><td>—</td><td><code>Void</code></td><td>Starts, pauses, or restarts the state machine.</td></tr>
-  <tr><td><code>sm.Put(val)</code> / <code>Get()</code></td><td><code>Unsigned_32</code> / —</td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Blocking 32-bit TX FIFO push or RX FIFO pop.</td></tr>
-  <tr><td><code>sm.Is_Tx_Full()</code> / <code>Is_Rx_Empty()</code></td><td>—</td><td><code>Boolean</code></td><td>Checks TX/RX FIFO readiness.</td></tr>
-  <tr><td><code>sm.Set_FIFO_Join</code> / <code>Set_Shift</code> / <code>Set_Pins</code></td><td>mode/flags</td><td><code>Void</code></td><td>Configures 8-deep FIFO joining, auto-push/pull, and pin mappings.</td></tr>
-  <tr><td><code>sm.Deinit()</code></td><td>—</td><td><code>Void</code></td><td>Stops and frees the state machine.</td></tr>
-</table>
-<pre><code class="l">Pio_Program SquareWave
-    Implements
-        .Wrap_Target
-        Set Pins, 1 [1]
-        Set Pins, 0 [1]
-        .Wrap
-End Pio_Program
-
-Block Main
-Declares
-    Sm : Pio.State_Machine
-Implements
-    _ = Sm.Init(SquareWave_Program(), Gpio.Pin_16, 1, 1000000)
-    Sm.Enable()
-    Sm.Put(42)
-End Main</code></pre>
-
-<h2 id="clock">17 · Clocks &amp; PLL (<code>Clock</code>)</h2>
-<p>Query system, peripheral, USB, and ADC clock frequencies or reconfigure hardware PLLs.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Clock.Get_Sys_Hz()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>System CPU clock frequency (default <code>125000000</code> Hz).</td></tr>
-  <tr><td><code>Clock.Get_Peri_Hz()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Peripheral clock frequency used by UART/SPI/I2C.</td></tr>
-  <tr><td><code>Clock.Get_USB_Hz()</code> / <code>Get_ADC_Hz()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>USB and ADC clock frequencies (<code>48000000</code> Hz).</td></tr>
-  <tr><td><code>Clock.PLL_Configuration(...)</code></td><td><code>base, ref, fb, p1, p2</code></td><td><code>Void</code></td><td>Configures a hardware PLL and waits for lock.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Sys : Unsigned_32
-Implements
-    Sys = Clock.Get_Sys_Hz()
-    Print("System clock: &lt;Sys&gt; Hz\n")
-End Main</code></pre>
-
-<h2 id="system">18 · System, IRQs &amp; Power Control (<code>System</code>)</h2>
-<p>Control ARM Cortex-M0+ NVIC interrupts, SysTick, memory barriers, low-power sleep, and software reboots.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>System.Core_ID()</code> / <code>Chip_ID()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Reads current core ID or silicon SYSINFO chip ID.</td></tr>
-  <tr><td><code>System.Attach_IRQ(irq, handler)</code> / <code>Detach_IRQ(irq)</code></td><td><code>System.Irq, Block_Pointer()</code></td><td><code>Void</code></td><td>Installs or removes a Loom block in the SRAM vector table (<code>0x20040000</code>) and enables/disables NVIC.</td></tr>
-  <tr><td><code>System.IRQ_Enable(n)</code> / <code>IRQ_Disable(n)</code> / <code>IRQ_Clear_Pending(n)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Enables, disables, or clears NVIC interrupt <code>0..31</code>.</td></tr>
-  <tr><td><code>System.Save_And_Disable_IRQ()</code> / <code>Restore_IRQ(primask)</code></td><td>— / <code>Unsigned_32</code></td><td><code>Unsigned_32</code> / <code>Void</code></td><td>Critical-section interrupt masking and restoration.</td></tr>
-  <tr><td><code>System.SysTick_Init(ticks)</code> / <code>SysTick_Current()</code></td><td><code>Unsigned_32</code> / —</td><td><code>Void</code> / <code>Unsigned_32</code></td><td>Initializes and reads the 24-bit ARM SysTick counter.</td></tr>
-  <tr><td><code>NOP()</code>, <code>WFI()</code>, <code>WFE()</code>, <code>SEV()</code>, <code>DMB()</code>, <code>DSB()</code>, <code>ISB()</code></td><td>—</td><td><code>Void</code></td><td>ARM Cortex-M0+ wait-for-interrupt/event and memory barrier instructions.</td></tr>
-  <tr><td><code>Set_Sleep_On_Exit(b)</code> / <code>Get_Sleep_On_Exit()</code> / <code>Set_Sleep_Deep(b)</code></td><td><code>Boolean</code> / —</td><td><code>Void</code> / <code>Boolean</code></td><td>Configures Cortex-M0+ SCR sleep modes.</td></tr>
-  <tr><td><code>System.Reboot_Normal()</code> / <code>Reboot_Bootsel()</code></td><td>—</td><td><code>Void</code></td><td>Reboots immediately into application or USB BOOTSEL mass-storage mode.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Chip : Unsigned_32
-Implements
-    Chip = System.Chip_ID()
-    Print("Chip ID: &lt;Chip&gt;\n")
-    System.WFI()
-End Main</code></pre>
-
-<h2 id="thread">19 · Cooperative Threads (<code>Thread</code>)</h2>
-<p>Yield execution or inspect the active cooperative task ID and core.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Thread.Yield()</code></td><td>—</td><td><code>Void</code></td><td>Yields CPU time to other scheduled tasks.</td></tr>
-  <tr><td><code>Thread.Sleep_MS(ms)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Suspends the current task for <code>ms</code> milliseconds.</td></tr>
-  <tr><td><code>Thread.Core_ID()</code> / <code>Task_ID()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Returns current core index or active task identifier.</td></tr>
-</table>
-
-<h2 id="crash">20 · Crash Diagnostics (<code>Crash</code>)</h2>
-<p>Inspect post-mortem fault registers after a HardFault or watchdog recovery.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>Crash.Did_Crash()</code></td><td>—</td><td><code>Boolean</code></td><td>Returns <code>True</code> if a fault signature is present in watchdog scratch registers.</td></tr>
-  <tr><td><code>Get_Last_PC()</code> / <code>Get_Last_LR()</code> / <code>Get_Last_Fault_Type()</code> / <code>Get_Last_Task_ID()</code></td><td>—</td><td><code>Unsigned_32</code></td><td>Reads saved program counter, link register, fault code, and task ID.</td></tr>
-  <tr><td><code>Crash.Print_Crash_Report()</code></td><td>—</td><td><code>Void</code></td><td>Prints a formatted post-mortem fault report over serial.</td></tr>
-</table>
-
-<h2 id="rp2040-mmio">21 · Low-Level MMIO &amp; Resets (<code>RP2040</code>)</h2>
-<p>Direct register access, atomic bit set/clear/XOR, peripheral reset helpers, and global pin reservation.</p>
-<table>
-  <tr><th>Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>RP2040.Reg_Read(addr)</code> / <code>Reg_Write(addr, val)</code></td><td><code>Unsigned_32, ...</code></td><td><code>Unsigned_32</code> / <code>Void</code></td><td>Volatile 32-bit MMIO register read/write.</td></tr>
-  <tr><td><code>Reg_Set</code> / <code>Reg_Clear</code> / <code>Reg_Xor</code> / <code>Reg_Write_Masked</code></td><td><code>addr, mask, ...</code></td><td><code>Void</code></td><td>Atomic RP2040 hardware alias register bit operations.</td></tr>
-  <tr><td><code>Reset_Block(mask)</code> / <code>Unreset_Wait(mask)</code> / <code>Reset_And_Wait(mask)</code></td><td><code>Unsigned_32</code></td><td><code>Void</code></td><td>Resets or brings a peripheral out of reset and waits until ready.</td></tr>
-  <tr><td><code>Pin_Reserve(n)</code> / <code>Pin_Release(n)</code> / <code>Pin_Is_Reserved(n)</code></td><td><code>Unsigned_32</code></td><td><code>Boolean</code> / <code>Void</code></td><td>Tracks GPIO ownership across peripherals.</td></tr>
-</table>
-
-<h2 id="flash">22 · On-Board QSPI Flash Storage (<code>Flash.Region</code>)</h2>
-<p>Save persistent configuration or calibration data in the RP2040's 2 MB QSPI Flash. <code>Flash.Region</code> safely runs bootrom erase/program calls from SRAM with interrupts disabled.</p>
-<table>
-  <tr><th>Method / Function</th><th>Parameters</th><th>Returns</th><th>What It Does</th></tr>
-  <tr><td><code>reg.Init_Default()</code></td><td>—</td><td><code>Signed_32 or Flash_Error</code></td><td>Claims the safe top 64 KB of Flash (<code>0x1F0000..0x200000</code>).</td></tr>
-  <tr><td><code>reg.Init(offset, size)</code></td><td><code>Unsigned_32 x2</code></td><td><code>Signed_32 or Flash_Error</code></td><td>Claims a custom 4 KB-aligned region within the 2 MB Flash.</td></tr>
-  <tr><td><code>reg.Erase_Sector(rel_off)</code></td><td><code>Unsigned_32</code></td><td><code>Signed_32 or Flash_Error</code></td><td>Erases one 4 KB sector (all bytes become <code>0xFF</code>).</td></tr>
-  <tr><td><code>reg.Write(rel_off, data)</code></td><td><code>Unsigned_32, Slice[Unsigned_8]</code></td><td><code>Signed_32 or Flash_Error</code></td><td>Programs bytes at a 256-byte-aligned offset.</td></tr>
-  <tr><td><code>reg.Read(rel_off, buf)</code></td><td><code>Unsigned_32, Slice[Unsigned_8]</code></td><td><code>Signed_32 or Flash_Error</code></td><td>Reads bytes directly from XIP Flash into <code>buf</code>.</td></tr>
-  <tr><td><code>reg.Deinit()</code> / <code>Flash.Unique_ID()</code></td><td>—</td><td><code>Void</code> / <code>Unsigned_64</code></td><td>Releases the region / reads the 64-bit hardware chip ID.</td></tr>
-</table>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Store : Flash.Region
-    Tx    : Unsigned_8 Array[4]
-    Rx    : Unsigned_8 Array[4]
-Implements
-    Tx[1] = 0xDE
-    Tx[2] = 0xAD
-    Tx[3] = 0xBE
-    Tx[4] = 0xEF
-    _ = try Store.Init_Default() or -1
-    _ = try Store.Erase_Sector(0) or -1
-    _ = try Store.Write(0, Tx[1..4]) or -1
-    _ = try Store.Read(0, Rx[1..4]) or -1
-    Store.Deinit()
-End Main</code></pre>
-
-<h2 id="safety">23 · Safety-Critical Checks, Stack &amp; WCET</h2>
-<p>Every <code>loom build</code> runs static stack-depth and Worst-Case Execution Time (WCET) analysis across <code>Main</code> and all <code>Spawn</code>ed tasks. Use <code>range min..max</code>, <code>Unique</code> types, <code>Wrapping(...)</code>, <code>Loop min N max M</code>, and <code>loom build --safety-profile</code> for deterministic avionics/control firmware.</p>
-<pre><code class="l">Module Main
-
-Block Flight_Loop
-Declares
-    Throttle : Unique Unsigned_8 range 0..100 = 0
-    Angle    : Float_32 range -180.0..180.0 = 0.0
-    Step     : Unsigned_8 range 0..5 = 0
-Implements
-    Loop min 1 max 10 while Step &lt; 5
-        Step = Step + 1
-        Throttle = Throttle + 1
-        Angle = 15.0
-    End Loop
-    _ = Multicore.Wait_Period()
-End Flight_Loop
-
-Block Main
-Declares
-    Ctrl : Task_Handle[No_Type]
-Implements
-    Ctrl = Spawn Flight_Loop() on Core_1 Priority 7 Period 2 ms Deadline 1 ms Stack 2048
-End Main</code></pre>
-
-<h2 id="flashing">24 · Building &amp; Flashing</h2>
-<pre><code class=""># Create new RP2040 project
-loom new --rp2040 my_firmware
-cd my_firmware
-
-# Compile Thumbv6-M ELF binary and generate UF2 (with safety-profile checks)
-loom build --safety-profile
-
-# Flash directly to Raspberry Pi Pico and open serial monitor
-loom flash --monitor</code></pre>
-
-<div class="pn"><a href="learn.html"><small>Previous</small>Learn Loom</a><a href="reference.html" style="text-align:right"><small>Next</small>Language reference</a></div></article></main><script>
-const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|min|max|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Priority|Period|Deadline|Stack|Allocate|Resize|Release|Packed|Big_Endian|Little_Endian|Align|Volatile|range|Unique|Wrapping|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow|Drop|Pio_Program|Set|Wrap_Target|Wrap|Pull|Push|Out|In|Mov|Jmp|Wait|Irq|Side)\b/g;
-const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type|Pin|Output|Input|Port|Bus|Device|Stream|State_Machine|Alarm|Mutex|Spinlock|Interpolator|DateTime|Pio_Program)\b/g;
-document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
-const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-while(m=re.exec(s)){let x=m[0],e=E(x);
-if(m[1])o.push('<span class="c">'+e+'</span>');
-else if(m[2])o.push('<span class="s">'+e+'</span>');
-else if(m[3])o.push('<span class="n">'+e+'</span>');
-else if(m[4]){if(x.match(K))o.push('<span class="k">'+e+'</span>');
-else if(x.match(T))o.push('<span class="t">'+e+'</span>');
-else o.push(e);}else o.push(e);}
-el.innerHTML=o.join('');
-let b=document.createElement('button');b.className='cp';b.textContent='Copy';
-b.onclick=()=>{navigator.clipboard.writeText(s);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};
-el.parentNode.appendChild(b);});
-let q=document.getElementById('q');
-if(q){q.oninput=()=>{let v=q.value.toLowerCase();document.querySelectorAll('.side a.sub').forEach(a=>{a.style.display=a.textContent.toLowerCase().includes(v)?'block':'none'})};}
-let mb=document.getElementById('mb');if(mb)mb.onclick=()=>document.body.classList.toggle('o');
-</script></body></html>
+<script>
+(() => {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('loom-docs-theme');
+  if (saved === 'dark' || saved === 'light') root.setAttribute('data-theme', saved);
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const syncBtn = () => {
+      const dark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      themeBtn.setAttribute('aria-pressed', String(dark));
+    };
+    syncBtn();
+    themeBtn.addEventListener('click', () => {
+      const isDark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      const next = isDark ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('loom-docs-theme', next);
+      syncBtn();
+    });
+  }
+  const menuBtn = document.getElementById('menu-btn');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+  }
+  const searchInput = document.getElementById('side-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      document.querySelectorAll('.side a.nav-link').forEach((a) => {
+        a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  }
+  const KW = /\b(Module|Import|Use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|While|Until|In|Min|Max|Exit|Skip|Match|When|Where|Ensure|Record|Enum|Unit|Constant|Address|Deref|Cast|As|Try|Fallback|With|and|or|not|AND|OR|NOT|XOR|Mod|LSL|LSR|Print|Print_Line|Write|Write_Line|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|Unsafe|Lock|Interrupt|Secret|Declassify|Zeroize|Comptime|Requires|No_Alloc|No_Panic|LASM|Pio_Program|Pio_Interrupt|Periodic|Drop|Move|Copy|Borrow|Unique|Wrapping|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Channel|Mutex|Atomic|Future|Smt_Pointer|Block_Pointer|Task_Handle|Low_Level|Architecture|Register|Preserve|Section|Naked|Export|Raw|OffsetOf|SizeOf|SysReg|CSR|Fence)\b/g;
+  const TY = /\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|File_Handle|No_Type)\b/g;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  document.querySelectorAll('code.l, code.lasm').forEach((el) => {
+    const src = el.textContent;
+    const re = /(\/\/.*|#.*)|("(?:[^"\\]|\\.)*")|(\b0[xX][0-9A-Fa-f_]+\b|\b0[bB][01_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(src))) {
+      const txt = m[0], e = esc(txt);
+      if (m[1]) out.push('<span class="tok-c">' + e + '</span>');
+      else if (m[2]) out.push('<span class="tok-s">' + e + '</span>');
+      else if (m[3]) out.push('<span class="tok-n">' + e + '</span>');
+      else if (m[4]) {
+        KW.lastIndex = 0; TY.lastIndex = 0;
+        if (KW.test(txt)) out.push('<span class="tok-k">' + e + '</span>');
+        else if (TY.test(txt)) out.push('<span class="tok-t">' + e + '</span>');
+        else out.push(e);
+      } else out.push(e);
+    }
+    el.innerHTML = out.join('');
+  });
+  document.querySelectorAll('pre').forEach((pre) => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.addEventListener('click', () => {
+      const code = pre.querySelector('code');
+      navigator.clipboard.writeText((code ? code.innerText : pre.innerText).trimEnd());
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+    pre.appendChild(btn);
+  });
+  const tocLinks = document.querySelectorAll('.toc-sticky a');
+  if (tocLinks.length) {
+    if (CSS.supports('scroll-target-group: auto')) {
+      const sync = () => {
+        const cur = document.querySelector('.toc-sticky a:target-current');
+        tocLinks.forEach((l) => l.setAttribute('aria-current', l === cur ? 'true' : 'false'));
+      };
+      sync();
+      document.addEventListener('scrollend', sync);
+    } else {
+      const sections = Array.from(tocLinks).map((l) => document.getElementById(l.getAttribute('href').slice(1))).filter(Boolean);
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = entry.target.id;
+            tocLinks.forEach((l) => {
+              const active = l.getAttribute('href') === '#' + id;
+              l.classList.toggle('target-current', active);
+              l.setAttribute('aria-current', String(active));
+            });
+          }
+        });
+      }, { rootMargin: '-25% 0px -65% 0px', threshold: 0 });
+      sections.forEach((s) => obs.observe(s));
+    }
+  }
+})();
+</script>
+</body>
+</html>

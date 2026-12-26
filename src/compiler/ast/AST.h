@@ -37,7 +37,7 @@
 
 namespace loom {
 struct Expr {
-    enum class Kind { Integer, Floating, Boolean, String, Character, EnumVariant, Member, Variable, Call, Unary, Binary, Address, Deref, NullLiteral, Cast, Index, SliceConstructor, ArrayLiteral, RecordLiteral, SubSlice, Try, Allocate, Resize, Release, Spawn, Join, TupleLiteral, HMapLiteral, Closure, Move, Copy, Borrow, OnError } kind;
+    enum class Kind { Integer, Floating, Boolean, String, Character, EnumVariant, Member, Variable, Call, Unary, Binary, Address, Deref, NullLiteral, Cast, Index, SliceConstructor, ArrayLiteral, RecordLiteral, SubSlice, Try, Allocate, Resize, Release, Spawn, Join, TupleLiteral, HMapLiteral, Closure, Move, Copy, Borrow, OnError, Declassify, Comptime, Old, Quantifier, Nothing } kind;
     std::string text;
     std::string qualifier;
     std::string formatSpec;
@@ -86,8 +86,9 @@ struct MatchCase {
 };
 
 struct Stmt {
-    enum class Kind { Assign, Call, Give, Write, Exit, Skip, If, Loop, DerefAssign, Ensure, TargetAssign, Match, Use, MultiAssign, ForIn, Lock, UnsafeBlock, AsmBlock } kind;
+    enum class Kind { Assign, Call, Give, Write, Exit, Skip, If, Loop, DerefAssign, Ensure, TargetAssign, Match, Use, MultiAssign, ForIn, Lock, UnsafeBlock, AsmBlock, Zeroize, Prove, Trust, Keep, StepDown, TryFallback, Nothing } kind;
     std::string asmTemplate;
+    std::vector<std::string> asmVars;
     std::string name;
     std::string member;
     int line = 1;
@@ -111,6 +112,8 @@ struct Stmt {
     Type rangeCheckTargetType;
     std::optional<std::uint64_t> loopMinIterations;
     std::optional<std::uint64_t> loopMaxIterations;
+    std::vector<std::unique_ptr<Expr>> loopHoldings;
+    std::vector<std::unique_ptr<Expr>> loopDecreasings;
 
     Stmt() = default;
     Stmt(const Stmt&) = delete;
@@ -172,6 +175,8 @@ inline MatchCase cloneMatchCase(const MatchCase& mc) {
 inline Stmt cloneStmt(const Stmt& s) {
     Stmt res;
     res.kind = s.kind;
+    res.asmTemplate = s.asmTemplate;
+    res.asmVars = s.asmVars;
     res.name = s.name;
     res.member = s.member;
     res.line = s.line;
@@ -195,6 +200,8 @@ inline Stmt cloneStmt(const Stmt& s) {
     res.rangeCheckTargetType = s.rangeCheckTargetType;
     res.loopMinIterations = s.loopMinIterations;
     res.loopMaxIterations = s.loopMaxIterations;
+    for (const auto& h : s.loopHoldings) res.loopHoldings.push_back(cloneExpr(*h));
+    for (const auto& d : s.loopDecreasings) res.loopDecreasings.push_back(cloneExpr(*d));
     return res;
 }
 
@@ -216,6 +223,7 @@ struct RecordDecl {
     std::string parentName;
     enum class Endianness { Native, Big, Little };
     Endianness endianness = Endianness::Native;
+    std::vector<std::shared_ptr<Expr>> invariants;
 
     RecordDecl() = default;
     RecordDecl(std::string n, std::vector<RecordField> f = {}, int l = 1, std::size_t src = 0,
@@ -237,6 +245,7 @@ struct RecordDecl {
         isTagged = o.isTagged;
         parentName = o.parentName;
         endianness = o.endianness;
+        invariants = o.invariants;
         for (const auto& s : o.dropBody) dropBody.push_back(cloneStmt(s));
     }
     RecordDecl& operator=(const RecordDecl& o) {
@@ -251,6 +260,7 @@ struct RecordDecl {
             hasDrop = o.hasDrop;
             isTagged = o.isTagged;
             parentName = o.parentName;
+            invariants = o.invariants;
             dropBody.clear();
             for (const auto& s : o.dropBody) dropBody.push_back(cloneStmt(s));
         }
@@ -266,6 +276,7 @@ struct VarDecl {
     bool constant = false;
     bool isRef = false;
     bool isMut = false;
+    bool isGhost = false;
     std::unique_ptr<Expr> initializer;
     std::size_t sourceIndex = 0;
 
@@ -286,6 +297,7 @@ inline VarDecl cloneVarDecl(const VarDecl& v) {
     res.constant = v.constant;
     res.isRef = v.isRef;
     res.isMut = v.isMut;
+    res.isGhost = v.isGhost;
     if (v.initializer) res.initializer = cloneExpr(*v.initializer);
     res.sourceIndex = v.sourceIndex;
     return res;
@@ -309,6 +321,19 @@ struct Function {
     std::string operatorSymbol;
     bool isAsync = false;
     bool isInterrupt = false;
+    bool isVolatile = false;
+    bool isComptime = false;
+    bool isNoAlloc = false;
+    bool isNoPanic = false;
+    bool hasProves = false;
+    bool isGhost = false;
+    std::vector<std::unique_ptr<Expr>> proofGivens;
+    std::vector<std::unique_ptr<Expr>> proofGuarantees;
+    std::vector<std::unique_ptr<Expr>> proofGuaranteesOnError;
+    std::vector<std::string> proofReads;
+    std::vector<std::string> proofWrites;
+    std::vector<std::unique_ptr<Expr>> proofDecreasings;
+    std::vector<std::string> requiresConstraints;
     bool isPeriodic = false;
     std::unique_ptr<Expr> periodicIntervalExpr;
     std::unique_ptr<Expr> periodicJitterExpr;
@@ -340,6 +365,19 @@ inline Function cloneFunction(const Function& fn) {
     res.operatorSymbol = fn.operatorSymbol;
     res.isAsync = fn.isAsync;
     res.isInterrupt = fn.isInterrupt;
+    res.isVolatile = fn.isVolatile;
+    res.isComptime = fn.isComptime;
+    res.isNoAlloc = fn.isNoAlloc;
+    res.isNoPanic = fn.isNoPanic;
+    res.hasProves = fn.hasProves;
+    res.isGhost = fn.isGhost;
+    for (const auto& g : fn.proofGivens) res.proofGivens.push_back(cloneExpr(*g));
+    for (const auto& g : fn.proofGuarantees) res.proofGuarantees.push_back(cloneExpr(*g));
+    for (const auto& g : fn.proofGuaranteesOnError) res.proofGuaranteesOnError.push_back(cloneExpr(*g));
+    res.proofReads = fn.proofReads;
+    res.proofWrites = fn.proofWrites;
+    for (const auto& d : fn.proofDecreasings) res.proofDecreasings.push_back(cloneExpr(*d));
+    res.requiresConstraints = fn.requiresConstraints;
     res.isPeriodic = fn.isPeriodic;
     if (fn.periodicIntervalExpr) res.periodicIntervalExpr = cloneExpr(*fn.periodicIntervalExpr);
     if (fn.periodicJitterExpr) res.periodicJitterExpr = cloneExpr(*fn.periodicJitterExpr);

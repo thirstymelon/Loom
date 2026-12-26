@@ -94,7 +94,7 @@ struct ProgramExit : std::runtime_error {
     explicit ProgramExit(int value) : std::runtime_error("program exited"), status(value ? value : 1) {}
 };
 
-inline void printWarning(const std::string& code, const std::string& msg, const std::string& help = "", const std::string& note = "") {
+[[maybe_unused]] inline void printWarning(const std::string& code, const std::string& msg, const std::string& help = "", const std::string& note = "") {
     const Colors warnCol = Colors::detect(true);
     if (!code.empty()) {
         std::cerr << warnCol.bold << warnCol.yellow << "loom: warning[" << code << "]" << warnCol.reset
@@ -448,7 +448,7 @@ struct LockedPackage {
 
 struct Config {
     std::string name;
-    std::string version = "1.7.0";
+    std::string version = "2.0.0";
     std::string main = "src/main.loom";
     std::vector<std::string> sources;
     std::string targetDir = "target";
@@ -817,17 +817,39 @@ std::vector<fs::path> sourceFiles(const fs::path& root, const Config& c, const s
             }
         }
     }
-    if (c.baremetal || c.toolchain == "rp2040") {
+    if (c.baremetal || c.toolchain == "rp2040" || c.toolchain == "stm32f411") {
         for (const auto& sdkDir : sdkIncludeDirs) {
             std::string dirStr = sdkDir.string();
-            if (dirStr.find("bsp") == std::string::npos && dirStr.find("rp2040") == std::string::npos) {
-                continue; // Only auto-include files from rp2040 BSP directory
+            if (dirStr.find("bsp") == std::string::npos && dirStr.find("rp2040") == std::string::npos && dirStr.find("stm32f411") == std::string::npos) {
+                continue; // Only auto-include files from target BSP directory
             }
             std::error_code ec;
             if (fs::is_directory(sdkDir, ec)) {
                 for (const auto& entry : fs::directory_iterator(sdkDir, ec)) {
                     if (entry.is_regular_file(ec) && entry.path().extension() == ".loom") {
                         addResolved(entry.path());
+                    }
+                }
+            }
+        }
+    } else {
+        // Auto-include referenced stdlib modules on Native without requiring Import/Use
+        static const char* stdModules[] = {
+            "Math", "SoftFloat", "Net", "NetAsync", "Tls", "Crypto",
+            "Http", "Http2", "Http3", "Quic", "Dns", "WSocket",
+            "Json", "Encoding", "Hpack", "Qpack"
+        };
+        std::size_t origCount = files.size();
+        for (std::size_t fi = 0; fi < origCount; ++fi) {
+            std::ifstream in(files[fi]);
+            std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            for (const char* sm : stdModules) {
+                std::string needle = std::string(sm) + ".";
+                if (content.find(needle) != std::string::npos) {
+                    for (const auto& sdkDir : sdkIncludeDirs) {
+                        std::error_code ec;
+                        auto cand = sdkDir / (std::string(sm) + ".loom");
+                        if (fs::is_regular_file(cand, ec)) { addResolved(cand); break; }
                     }
                 }
             }
@@ -1665,7 +1687,7 @@ void installFromRegistry(const std::string& kind, const std::string& name, const
             if (fs::is_directory(tcRoot, ec)) {
                 for (const auto& entry : fs::directory_iterator(tcRoot, ec)) {
                     if (entry.is_directory(ec) && toLower(entry.path().filename().string()) == lowerName) {
-                        std::string ver = "1.7.0";
+                        std::string ver = "2.0.0";
                         fs::path tf = entry.path() / "toolchain.toml";
                         if (fs::exists(tf, ec)) {
                             std::ifstream f(tf);
@@ -1731,7 +1753,7 @@ void removeLibrary(const std::string& name) {
 struct ToolchainInfo {
     std::string name;
     std::string kind;
-    std::string version = "1.7.0";
+    std::string version = "2.0.0";
     std::string description;
     fs::path rootDir;
     fs::path loomcPath;
@@ -1844,7 +1866,13 @@ inline std::vector<ToolchainInfo> listInstalledToolchains(const char* argv0 = nu
             ToolchainInfo tc;
             tc.name = dirName;
             tc.rootDir = tcDir;
-            tc.kind = (dirName == "rp2040" || dirName.find("cortex") != std::string::npos) ? "rp2040" : "native";
+            if (dirName == "stm32f411" || dirName.find("stm32") != std::string::npos) {
+                tc.kind = "stm32f411";
+            } else if (dirName == "rp2040" || dirName.find("cortex") != std::string::npos) {
+                tc.kind = "rp2040";
+            } else {
+                tc.kind = "native";
+            }
 
             fs::path tomlPath = tcDir / "toolchain.toml";
             if (fs::is_regular_file(tomlPath, ec)) {
@@ -1865,7 +1893,8 @@ inline std::vector<ToolchainInfo> listInstalledToolchains(const char* argv0 = nu
             }
 
             if (tc.description.empty()) {
-                if (tc.kind == "rp2040") tc.description = "Loom RP2040 Embedded Bare-Metal Toolchain (ARM Cortex-M0+)";
+                if (tc.kind == "stm32f411") tc.description = "Loom STM32F411CEU6 Embedded Bare-Metal Toolchain (ARM Cortex-M4F)";
+                else if (tc.kind == "rp2040") tc.description = "Loom RP2040 Embedded Bare-Metal Toolchain (ARM Cortex-M0+)";
                 else tc.description = "Loom Native Desktop Toolchain (macOS Apple Silicon arm64)";
             }
 
@@ -1895,7 +1924,7 @@ inline std::vector<ToolchainInfo> listInstalledToolchains(const char* argv0 = nu
             ToolchainInfo nat;
             nat.name = "native";
             nat.kind = "native";
-            nat.version = "1.7.0";
+            nat.version = "2.0.0";
             nat.description = "Loom Native Desktop Toolchain (workspace development)";
             nat.rootDir = fs::current_path();
             nat.loomcPath = localLoomc;
@@ -1928,7 +1957,9 @@ inline void printInstalledToolchains(const char* argv0 = nullptr, bool verbose =
         if (isDef) label += " (default)";
 
         std::string desc;
-        if (tc.name == "rp2040" || tc.kind == "rp2040") {
+        if (tc.name == "stm32f411" || tc.kind == "stm32f411") {
+            desc = "ARM Cortex-M4F bare-metal (Black Pill)";
+        } else if (tc.name == "rp2040" || tc.kind == "rp2040") {
             desc = "ARM Cortex-M0+ bare-metal";
         } else if (tc.name == "native" || tc.kind == "native") {
             desc = "macOS Apple Silicon native";
@@ -1962,9 +1993,13 @@ inline ToolchainInfo resolveActiveToolchain(
     }
     if (requested.empty()) {
         const std::string targetLower = toLower(config.target);
-        if (config.baremetal && (targetLower.find("thumb") != std::string::npos ||
-                                 targetLower.find("none-eabi") != std::string::npos ||
-                                 config.cpu == "cortex-m0plus")) {
+        if (config.baremetal && (targetLower.find("thumbv7em") != std::string::npos ||
+                                 targetLower.find("stm32") != std::string::npos ||
+                                 config.cpu == "cortex-m4")) {
+            requested = "stm32f411";
+        } else if (config.baremetal && (targetLower.find("thumb") != std::string::npos ||
+                                        targetLower.find("none-eabi") != std::string::npos ||
+                                        config.cpu == "cortex-m0plus")) {
             requested = "rp2040";
         }
     }
@@ -1991,8 +2026,14 @@ inline ToolchainInfo resolveActiveToolchain(
         std::error_code ec;
         if (fs::is_regular_file(fallbackLoomc, ec)) {
             activeTc.name = requested;
-            activeTc.kind = (requested == "rp2040" || requested.find("cortex") != std::string::npos) ? "rp2040" : "native";
-            activeTc.version = "1.7.0";
+            if (requested == "stm32f411" || requested.find("stm32") != std::string::npos) {
+                activeTc.kind = "stm32f411";
+            } else if (requested == "rp2040" || requested.find("cortex") != std::string::npos) {
+                activeTc.kind = "rp2040";
+            } else {
+                activeTc.kind = "native";
+            }
+            activeTc.version = "2.0.0";
             activeTc.rootDir = fs::current_path();
             activeTc.loomcPath = fallbackLoomc;
             activeTc.sdkPath = fs::current_path() / "sdk";
@@ -2022,13 +2063,63 @@ inline ToolchainInfo resolveActiveToolchain(
     return activeTc;
 }
 
-void initProjectFiles(const fs::path& targetDir, const std::string& name, bool rp2040) {
+void initProjectFiles(const fs::path& targetDir, const std::string& name, bool rp2040, bool stm32 = false) {
     fs::create_directories(targetDir / "src");
-    if (rp2040) {
+    if (stm32) {
         std::ofstream config(targetDir / "config.toml");
         config << "[project]\n"
                << "name = \"" << name << "\"\n"
-               << "version = \"1.7.0\"\n\n"
+               << "version = \"2.0.0\"\n\n"
+               << "[build]\n"
+               << "main = \"src/main.loom\"\n"
+               << "sources = [\"src/*.loom\"]\n"
+               << "target-dir = \"target\"\n"
+               << "executable = \"" << name << "\"\n"
+               << "target = \"thumbv7em-none-eabihf\"\n"
+               << "cpu = \"cortex-m4\"\n"
+               << "baremetal = true\n\n"
+               << "[toolchain]\n"
+               << "name = \"stm32f411\"\n";
+        if (!config) throw Error("failed to write config.toml");
+
+        std::ofstream main(targetDir / "src" / "main.loom");
+        main << "Module Main\n\n"
+             << "Block Main\n"
+             << "Declares\n"
+             << "    LED  : Gpio.Pin = 45\n"
+             << "    Usb  : Usb_Cdc.Serial\n"
+             << "    Tick : Unsigned_32 = 0\n"
+             << "Implements\n"
+             << "    LED.Init_Output()\n"
+             << "    Usb.Init()\n"
+             << "    Time.Sleep_MS(500)\n"
+             << "    Print(\"STM32F411 Black Pill initialized!\\n\")\n\n"
+             << "    Loop\n"
+             << "        LED.Toggle()\n"
+             << "        Tick = Tick + 1\n"
+             << "        If Usb.Is_Configured()\n"
+             << "            Print(\"Blink tick=<Tick>\\n\")\n"
+             << "        End If\n"
+             << "        Time.Sleep_MS(500)\n"
+             << "    End Loop\n"
+             << "End Main\n";
+        if (!main) throw Error("failed to write src/main.loom");
+
+        std::ofstream gitignore(targetDir / ".gitignore");
+        gitignore << "target/\n.loom/\nconfig.lock\n";
+
+        std::ofstream readme(targetDir / "README.md");
+        readme << "# " << name << "\n\n"
+               << "Bare-metal STM32F411CEU6 firmware written in Loom v2.0.0 for the Black Pill.\n\n"
+               << "## Building & Flashing (USB-C DFU)\n\n"
+               << "Hold `BOOT0`, press `NRST`, release `BOOT0`, then run:\n\n"
+               << "```bash\nloom build\nloom flash --monitor\n```\n";
+        if (!readme || !gitignore) throw Error("failed to write project support files");
+    } else if (rp2040) {
+        std::ofstream config(targetDir / "config.toml");
+        config << "[project]\n"
+               << "name = \"" << name << "\"\n"
+               << "version = \"2.0.0\"\n\n"
                << "[build]\n"
                << "main = \"src/main.loom\"\n"
                << "sources = [\"src/*.loom\"]\n"
@@ -2070,7 +2161,7 @@ void initProjectFiles(const fs::path& targetDir, const std::string& name, bool r
 
         std::ofstream readme(targetDir / "README.md");
         readme << "# " << name << "\n\n"
-               << "Bare-metal RP2040 firmware written in Loom v1.7.0 for the Raspberry Pi Pico.\n\n"
+               << "Bare-metal RP2040 firmware written in Loom v2.0.0 for the Raspberry Pi Pico.\n\n"
                << "## Building & Flashing\n\n"
                << "```bash\nloom build\nloom flash --monitor\n```\n";
 
@@ -2103,7 +2194,7 @@ void initProjectFiles(const fs::path& targetDir, const std::string& name, bool r
         if (!readme || !gitignore || !wokwiToml || !diagramJson) throw Error("failed to write project support files");
     } else {
         std::ofstream config(targetDir / "config.toml");
-        config << "[project]\nname = \"" << name << "\"\nversion = \"1.7.0\"\n\n[build]\nmain = \"src/main.loom\"\nsources = [\"src/*.loom\"]\ntarget-dir = \"target\"\nexecutable = \"" << name << "\"\n\n[toolchain]\nclang = \"clang\"\n";
+        config << "[project]\nname = \"" << name << "\"\nversion = \"2.0.0\"\n\n[build]\nmain = \"src/main.loom\"\nsources = [\"src/*.loom\"]\ntarget-dir = \"target\"\nexecutable = \"" << name << "\"\n\n[toolchain]\nclang = \"clang\"\n";
         if (!config) throw Error("failed to write config.toml");
 
         std::ofstream main(targetDir / "src" / "main.loom");
@@ -2119,21 +2210,30 @@ void initProjectFiles(const fs::path& targetDir, const std::string& name, bool r
     }
 }
 
-void createProject(const std::string& name, bool rp2040 = false) {
+void createProject(const std::string& name, bool rp2040 = false, bool stm32 = false) {
     fs::path namePath(name);
     if (name.empty() || namePath.has_parent_path() || name == "." || name == ".." ||
         !std::regex_match(name, std::regex("[A-Za-z0-9_-]+")))
         throw Error("project name must contain only letters, digits, '-' or '_' and be a single directory name");
     if (fs::exists(namePath)) throw Error("destination already exists: " + name);
     try {
-        initProjectFiles(namePath, name, rp2040);
+        initProjectFiles(namePath, name, rp2040, stm32);
     } catch (...) {
         std::error_code ec;
         fs::remove_all(namePath, ec);
         throw;
     }
     const Colors col = Colors::detect(false);
-    if (rp2040) {
+    if (stm32) {
+        std::cout << col.bold << col.green << "Created Loom STM32F411 project " << col.cyan << name << col.reset << "\n"
+                  << "  Target:    STM32F411CEU6 Black Pill (Cortex-M4F, thumbv7em-none-eabihf)\n"
+                  << "  Config:    config.toml\n"
+                  << "  Main:      src/main.loom\n\n"
+                  << "Next steps:\n"
+                  << "  cd " << shellQuote(name) << "\n"
+                  << "  loom build\n"
+                  << "  loom flash --monitor\n";
+    } else if (rp2040) {
         std::cout << col.bold << col.green << "Created Loom RP2040 project " << col.cyan << name << col.reset << "\n"
                   << "  Target:    Raspberry Pi Pico (Cortex-M0+, thumbv6m-none-eabi)\n"
                   << "  Config:    config.toml\n"
@@ -2150,17 +2250,17 @@ void createProject(const std::string& name, bool rp2040 = false) {
     }
 }
 
-void initProject(const std::string& explicitName, bool rp2040 = false) {
+void initProject(const std::string& explicitName, bool rp2040 = false, bool stm32 = false) {
     fs::path cwd = fs::current_path();
     if (fs::exists(cwd / "config.toml")) {
         throw Error("config.toml already exists in current directory");
     }
     std::string name = explicitName.empty() ? cwd.filename().string() : explicitName;
     if (name.empty() || name == "." || name == "/") name = "app";
-    initProjectFiles(cwd, name, rp2040);
+    initProjectFiles(cwd, name, rp2040, stm32);
     const Colors col = Colors::detect(false);
     std::cout << col.bold << col.green << "✔ Initialized Loom project '" << name
-              << "' " << (rp2040 ? "(RP2040)" : "(Native)") << " in " << cwd.string() << col.reset << "\n";
+              << "' " << (stm32 ? "(STM32F411)" : (rp2040 ? "(RP2040)" : "(Native)")) << " in " << cwd.string() << col.reset << "\n";
 }
 std::string graphForWorkspace(const fs::path& root, const std::vector<fs::path>& sources, const fs::path& compiler,
                               const std::string& view, const std::string& format) {
@@ -2274,8 +2374,8 @@ inline void printTargetMatrix(const std::vector<TargetArtifact>& artifacts, cons
 }
 
 
-void printMemoryFootprint(const fs::path& elfPath, const ToolchainInfo& tc, bool isRp2040) {
-    if (!isRp2040 || !fs::is_regular_file(elfPath)) return;
+void printMemoryFootprint(const fs::path& elfPath, const ToolchainInfo& tc, bool isRp2040, bool isStm32 = false) {
+    if ((!isRp2040 && !isStm32) || !fs::is_regular_file(elfPath)) return;
     const Colors col = Colors::detect(false);
     
     fs::path sizeTool;
@@ -2315,8 +2415,8 @@ void printMemoryFootprint(const fs::path& elfPath, const ToolchainInfo& tc, bool
     }
     std::error_code ec; fs::remove(tempOutput, ec);
 
-    const uint64_t flashMax = 2048 * 1024; // 2 MB
-    const uint64_t ramMax = 256 * 1024;    // 256 KB
+    const uint64_t flashMax = isStm32 ? (512 * 1024) : (2048 * 1024);
+    const uint64_t ramMax = isStm32 ? (128 * 1024) : (256 * 1024);
     double flashPct = (static_cast<double>(flashTotal) / flashMax) * 100.0;
     double ramPct = (static_cast<double>(ramTotal) / ramMax) * 100.0;
 
@@ -2330,14 +2430,18 @@ void printMemoryFootprint(const fs::path& elfPath, const ToolchainInfo& tc, bool
         return bar;
     };
 
-    std::cout << "\n" << col.bold << "  Memory Footprint & Section Analysis (RP2040):" << col.reset << "\n";
+    std::cout << "\n" << col.bold << "  Memory Footprint & Section Analysis (" << (isStm32 ? "STM32F411CEU6" : "RP2040") << "):" << col.reset << "\n";
     std::cout << "    Flash: [" << col.cyan << makeBar(flashPct) << col.reset << "] "
               << col.bold << formatFileSize(flashTotal) << col.reset << " / " << formatFileSize(flashMax)
               << " (" << std::fixed << std::setprecision(2) << flashPct << "%)\n";
     std::cout << "    RAM:   [" << col.yellow << makeBar(ramPct) << col.reset << "] "
               << col.bold << formatFileSize(ramTotal) << col.reset << " / " << formatFileSize(ramMax)
               << " (" << std::fixed << std::setprecision(2) << ramPct << "%)\n";
-    std::cout << "    SRAM VTOR: " << col.bold << "0x20040000" << col.reset << " (Relocated Scratchpad 0, 12-cycle IRQs)\n\n" << std::flush;
+    if (isStm32) {
+        std::cout << "    Flash Base: " << col.bold << "0x08000000" << col.reset << " (Cortex-M4F, 96 MHz SYSCLK, FPU enabled)\n\n" << std::flush;
+    } else {
+        std::cout << "    SRAM VTOR: " << col.bold << "0x20040000" << col.reset << " (Relocated Scratchpad 0, 12-cycle IRQs)\n\n" << std::flush;
+    }
 }
 
 void buildProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool quiet = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false, bool safetyProfile = false, bool strictBsp = false, const std::string& cliCpu = "", const std::string& emitCHeader = "", const std::string& diagnosticFormat = "") {
@@ -2374,7 +2478,7 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
     }
 
     if (!quiet) {
-        std::cout << col.bold << col.cyan << "✦ Loom 1.7.0" << col.reset
+        std::cout << col.bold << col.cyan << "✦ Loom 2.0.0" << col.reset
                   << col.dim << " | " << col.reset
                   << col.bold << "Building " << config.name << col.reset << "\n"
                   << col.dim << "  Project:     " << col.reset << config.name << " (" << config.main << ")\n"
@@ -2419,16 +2523,24 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
         std::string effectiveTarget = currentTarget;
         std::string effectiveCpu = config.cpu;
         const std::string targetLower = toLower(effectiveTarget);
-        const bool isRp2040 = (activeTc.kind == "rp2040") ||
+        const bool isStm32 = (activeTc.kind == "stm32f411") ||
+                             targetLower.find("thumbv7em") != std::string::npos ||
+                             targetLower.find("stm32") != std::string::npos ||
+                             effectiveCpu == "cortex-m4";
+        if (isStm32) {
+            if (effectiveTarget.empty()) effectiveTarget = "thumbv7em-none-eabihf";
+            if (effectiveCpu.empty()) effectiveCpu = "cortex-m4";
+        }
+        const bool isRp2040 = !isStm32 && ((activeTc.kind == "rp2040") ||
                               targetLower.find("thumb") != std::string::npos ||
                               targetLower.find("none-eabi") != std::string::npos ||
-                              effectiveCpu == "cortex-m0plus";
+                              effectiveCpu == "cortex-m0plus");
         if (isRp2040) {
             if (effectiveTarget.empty()) effectiveTarget = "thumbv6m-none-eabi";
             if (effectiveCpu.empty()) effectiveCpu = "cortex-m0plus";
         }
-        const bool isBaremetal = isRp2040 || config.baremetal || targetLower.find("none") != std::string::npos;
-        const bool aarch64BareMetalTarget = isBaremetal && !isRp2040 && targetLower.find("aarch64") != std::string::npos &&
+        const bool isBaremetal = isStm32 || isRp2040 || config.baremetal || targetLower.find("none") != std::string::npos;
+        const bool aarch64BareMetalTarget = isBaremetal && !isStm32 && !isRp2040 && targetLower.find("aarch64") != std::string::npos &&
             (targetLower.find("none-elf") != std::string::npos || targetLower.find("unknown-elf") != std::string::npos);
 
         const bool isMultiTarget = activeTargets.size() > 1 || (!cliTarget.empty() && cliTarget != config.target);
@@ -2663,23 +2775,26 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
         stagedOutput += ".tmp";
 #endif
         std::vector<std::string> command;
-        if (isRp2040) {
+        if (isStm32 || isRp2040) {
             std::string lldPath = "ld.lld";
             for (const auto& cand : {fs::path("/opt/homebrew/bin/ld.lld"), fs::path("/opt/homebrew/opt/lld/bin/ld.lld"), fs::path("/usr/local/bin/ld.lld")}) {
                 std::error_code ec;
                 if (fs::is_regular_file(cand, ec)) { lldPath = cand.string(); break; }
             }
             command.push_back(lldPath);
+            fs::path defaultLds = isStm32
+                ? (activeTc.sdkPath / "targets" / "stm32f411" / "linker.ld")
+                : (activeTc.sdkPath / "targets" / "rp2040" / "linker.ld");
             fs::path lds = !config.linkerScript.empty()
                 ? (fs::is_regular_file(config.linkerScript) ? fs::path(config.linkerScript) : weakCanonical(root / config.linkerScript))
-                : (activeTc.sdkPath / "targets" / "rp2040" / "linker.ld");
+                : defaultLds;
             command.push_back("-T");
             command.push_back(lds.string());
             command.push_back("--gc-sections");
             command.push_back(object.string());
-            fs::path picoRt = activeTc.rootDir / "lib" / "libloom_pico_rt.a";
-            if (fs::is_regular_file(picoRt)) {
-                command.push_back(picoRt.string());
+            fs::path rtLib = activeTc.rootDir / "lib" / (isStm32 ? "libloom_stm32_rt.a" : "libloom_pico_rt.a");
+            if (fs::is_regular_file(rtLib)) {
+                command.push_back(rtLib.string());
             }
             fs::path libgcc = activeTc.rootDir / "lib" / "libgcc.a";
             if (fs::is_regular_file(libgcc)) {
@@ -2710,7 +2825,7 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
 #endif
             : (targetLower.find("windows") != std::string::npos || targetLower.find("msvc") != std::string::npos);
 
-        if (isRp2040) {
+        if (isStm32 || isRp2040) {
             // Command already constructed for ld.lld
         } else if (isBaremetal) {
             command.push_back("-nostdlib");
@@ -2752,8 +2867,17 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
             else if (release) command.push_back("-O3");
             if (debug) command.push_back("-g");
             if (!sanitize.empty()) {
-                command.push_back("-fsanitize=" + sanitize);
-                command.push_back("-fno-omit-frame-pointer");
+                std::string hostSan;
+                for (const char* s : {"address", "undefined", "leak", "thread"}) {
+                    if (sanitize.find(s) != std::string::npos) {
+                        if (!hostSan.empty()) hostSan += ",";
+                        hostSan += s;
+                    }
+                }
+                if (!hostSan.empty()) {
+                    command.push_back("-fsanitize=" + hostSan);
+                    command.push_back("-fno-omit-frame-pointer");
+                }
             }
             fs::path exeDir = weakCanonical(fs::path(argv0)).parent_path();
             std::vector<fs::path> rtCandidates = {
@@ -2777,7 +2901,7 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
                 }
             }
         }
-        if (!isRp2040) {
+        if (!isStm32 && !isRp2040) {
             if (hasLoomSources || isLasmTc) command.push_back(object.string());
             for (const auto& extraObj : extraObjects) command.push_back(extraObj.string());
             for (const auto& linkArg : config.linkArgs) command.push_back(linkArg);
@@ -2831,7 +2955,20 @@ void buildProject(const fs::path& configFile, const char* argv0, bool release, b
                       << " (" << art.sizeStr << ")\n" << std::flush;
         }
 
-        if (isRp2040) {
+        if (isStm32) {
+            fs::path binPath = output;
+            binPath.replace_extension(".bin");
+            fs::path objcopy = findObjcopy(activeTc.rootDir);
+            if (runCommand({objcopy.string(), "-O", "binary", output.string(), binPath.string()}) != 0) {
+                throw Error("llvm-objcopy failed to convert '" + output.string() + "' to binary");
+            }
+            if (!quiet) {
+                std::cout << "  " << col.bold << col.green << "✔" << col.reset << " Packaged STM32 BIN       "
+                          << col.dim << "->" << col.reset << " " << col.bold << col.cyan
+                          << binPath.lexically_relative(root).generic_string() << col.reset << "\n" << std::flush;
+                printMemoryFootprint(output, activeTc, false, true);
+            }
+        } else if (isRp2040) {
             fs::path binPath = output;
             binPath.replace_extension(".bin");
             fs::path uf2Path = output;
@@ -2885,7 +3022,7 @@ void checkProject(const fs::path& configFile, const char* argv0, bool verbose = 
     if (sources.empty()) throw Error("no .loom sources found in '" + config.main + "'", "L0012");
 
     if (!suppressUi) {
-        std::cout << col.bold << col.cyan << "✦ Loom 1.7.0" << col.reset
+        std::cout << col.bold << col.cyan << "✦ Loom 2.0.0" << col.reset
                   << col.dim << " | " << col.reset
                   << col.bold << "Checking " << config.name << col.reset
                   << col.dim << " (" << sources.size() << " files, toolchain: " << activeTc.name << ")" << col.reset << "\n" << std::flush;
@@ -2919,6 +3056,8 @@ void checkProject(const fs::path& configFile, const char* argv0, bool verbose = 
         for (const auto& src : sources) {
             if (src.extension() != ".lasm") continue;
             std::vector<std::string> lasmCheck{lasmCompiler.string(), "--check"};
+            if (!config.target.empty()) { lasmCheck.push_back("--target"); lasmCheck.push_back(config.target); }
+            if (!config.cpu.empty()) { lasmCheck.push_back("--cpu"); lasmCheck.push_back(config.cpu); }
             if (!diagnosticFormat.empty()) lasmCheck.push_back("--diagnostic-format=" + diagnosticFormat);
             lasmCheck.push_back(src.string());
             int ls = runCommand(lasmCheck);
@@ -2932,6 +3071,8 @@ void checkProject(const fs::path& configFile, const char* argv0, bool verbose = 
         }
         for (const auto& il : inlineLasm) {
             std::vector<std::string> lasmCheck{lasmCompiler.string(), "--check"};
+            if (!config.target.empty()) { lasmCheck.push_back("--target"); lasmCheck.push_back(config.target); }
+            if (!config.cpu.empty()) { lasmCheck.push_back("--cpu"); lasmCheck.push_back(config.cpu); }
             if (!diagnosticFormat.empty()) lasmCheck.push_back("--diagnostic-format=" + diagnosticFormat);
             lasmCheck.push_back(il.string());
             int ls = runCommand(lasmCheck);
@@ -3056,6 +3197,63 @@ void flashProject(const fs::path& configFile, const char* argv0, bool monitorAft
     const fs::path root = weakCanonical(configPath.parent_path());
     const Config config = readConfig(configPath);
     const Colors col = Colors::detect(false);
+    const std::string targetLower = toLower(config.target);
+    const bool isStm32 = (config.toolchain == "stm32f411") ||
+                         targetLower.find("thumbv7em") != std::string::npos ||
+                         targetLower.find("stm32") != std::string::npos ||
+                         config.cpu == "cortex-m4";
+
+    if (isStm32) {
+        fs::path elf = workspacePath(root, config.targetDir, "build.target-dir") / config.executable;
+        if (elf.extension() != ".elf") elf += ".elf";
+        fs::path bin = elf;
+        bin.replace_extension(".bin");
+        if (!fs::is_regular_file(bin) || !fs::is_regular_file(elf)) {
+            buildProject(configFile, argv0, /*release=*/false, /*verbose=*/false, /*quiet=*/false);
+        }
+        if (!fs::is_regular_file(bin)) {
+            throw Error("STM32 binary firmware not found: " + bin.string());
+        }
+
+        std::string dfuUtil;
+        for (const auto& cand : {fs::path("/opt/homebrew/bin/dfu-util"), fs::path("/usr/local/bin/dfu-util"), fs::path("dfu-util")}) {
+            if (fs::exists(cand)) { dfuUtil = cand.string(); break; }
+        }
+        bool flashed = false;
+        if (!dfuUtil.empty()) {
+            std::cout << col.bold << col.cyan << "Attempting USB-C DFU flash of " << bin.filename().string() << "..." << col.reset << "\n";
+            int status = runCommand({dfuUtil, "-a", "0", "-s", "0x08000000:leave", "-t", "64", "-D", bin.string()});
+            if (status == 0) {
+                std::cout << col.bold << col.green << "✔ Flashed STM32F411 via USB DFU and booted firmware!" << col.reset << "\n";
+                flashed = true;
+            }
+        }
+        if (!flashed) {
+            std::string probeRs;
+            for (const auto& cand : {fs::path("/opt/homebrew/bin/probe-rs"), fs::path("/usr/local/bin/probe-rs")}) {
+                if (fs::exists(cand)) { probeRs = cand.string(); break; }
+            }
+            if (!probeRs.empty() && runCommand({probeRs, "download", "--chip", "STM32F411CEUx", elf.string()}) == 0) {
+                runCommand({probeRs, "reset", "--chip", "STM32F411CEUx"});
+                std::cout << col.bold << col.green << "✔ Flashed STM32F411 via probe-rs SWD!" << col.reset << "\n";
+                flashed = true;
+            }
+        }
+        if (!flashed) {
+            std::cout << "\n" << col.bold << col.yellow << "STM32F411 Black Pill not detected in USB DFU mode (or SWD)." << col.reset << "\n\n"
+                      << col.bold << col.cyan << "USB-C DFU Flashing instructions:" << col.reset << "\n"
+                      << "  1. Connect Black Pill via USB-C.\n"
+                      << "  2. Hold BOOT0 button, press & release NRST, then release BOOT0.\n"
+                      << "  3. Run 'loom flash' (or 'dfu-util -a 0 -s 0x08000000:leave -D " << bin.lexically_relative(root).generic_string() << "').\n\n";
+            if (monitorAfter) return;
+        }
+        if (monitorAfter) {
+            std::cout << col.dim << "Waiting 1.5s for USB-CDC enumeration..." << col.reset << "\n";
+            usleep(1500000);
+            monitorSerial(explicitPort);
+        }
+        return;
+    }
 
     fs::path uf2 = workspacePath(root, config.targetDir, "build.target-dir") / config.executable;
     uf2.replace_extension(".uf2");
@@ -3651,7 +3849,7 @@ void addDependencyToProject(const fs::path& configFile, const std::string& pkgNa
     updateDependencies(configPath);
 }
 
-void runProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false, bool safetyProfile = false, bool strictBsp = false, bool quiet = false, const std::string& cliCpu = "", const std::string& diagnosticFormat = "") {
+void runProject(const fs::path& configFile, const char* argv0, bool release, bool verbose = false, bool optReport = false, const std::string& cliToolchain = "", bool debug = false, const std::string& sanitize = "", bool noCache = false, const std::string& cliTarget = "", bool sizeOpt = false, bool safetyProfile = false, bool strictBsp = false, bool quiet = false, const std::string& cliCpu = "", const std::string& diagnosticFormat = "", const std::vector<std::string>& programArgs = {}) {
     buildProject(configFile, argv0, release, verbose, /*quiet=*/quiet || (diagnosticFormat == "json"), optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, cliCpu, "", diagnosticFormat);
     const fs::path configPath = weakCanonical(configFile);
     const fs::path root = weakCanonical(configPath.parent_path());
@@ -3735,7 +3933,9 @@ void runProject(const fs::path& configFile, const char* argv0, bool release, boo
     if (!quiet && diagnosticFormat != "json") {
         std::cout << col.bold << col.cyan << "Running " << col.reset << executable.lexically_relative(root).generic_string() << "\n" << std::flush;
     }
-    const int status = runCommand({executable.string()});
+    std::vector<std::string> runCmd{executable.string()};
+    for (const auto& pa : programArgs) runCmd.push_back(pa);
+    const int status = runCommand(runCmd);
     fs::current_path(previous);
     if (status != 0) {
         const Colors errCol = Colors::detect(true);
@@ -3918,7 +4118,7 @@ void docProject(const fs::path& configFile, const char* argv0, const std::option
         << "<div class=\"container\">\n"
         << "<nav>\n"
         << "<h1>" << config.name << "</h1>\n"
-        << "<p style=\"color:#8b949e; font-size:0.9rem;\">Loom v1.7.0 Documentation</p>\n"
+        << "<p style=\"color:#8b949e; font-size:0.9rem;\">Loom v2.0.0 Documentation</p>\n"
         << "<h2>Symbols</h2>\n";
     for (const auto& item : items) {
         out << "<a href=\"#" << item.kind << "-" << item.name << "\">" << item.name << "</a>\n";
@@ -4292,8 +4492,35 @@ std::string formatLoomSource(const std::string& content) {
     };
 
     int indent = 0;
+    int braceDepth = 0;
     bool inDecl = false;
     bool inMatch = false;
+
+    auto countBraces = [](const std::string& s, int& leadingCloses, int& netDelta) {
+        leadingCloses = 0;
+        netDelta = 0;
+        bool inStr = false;
+        char quote = 0;
+        bool seenNonWs = false;
+        for (size_t k = 0; k < s.size(); ++k) {
+            char c = s[k];
+            if (inStr) {
+                if (c == '\\' && k + 1 < s.size()) { k++; continue; }
+                if (c == quote) inStr = false;
+                continue;
+            }
+            if (c == '"' || c == '\'') { inStr = true; quote = c; seenNonWs = true; continue; }
+            if (c == '#') break;
+            if (c == ' ' || c == '\t') continue;
+            if (!seenNonWs && c == '}') {
+                leadingCloses++;
+                continue;
+            }
+            seenNonWs = true;
+            if (c == '{') netDelta++;
+            else if (c == '}') netDelta--;
+        }
+    };
 
     for (size_t i = 0; i < processedLines.size(); ++i) {
         const auto& line = processedLines[i];
@@ -4302,13 +4529,19 @@ std::string formatLoomSource(const std::string& content) {
             continue;
         }
 
+        int leadingCloses = 0, netDelta = 0;
+        countBraces(line, leadingCloses, netDelta);
+        if (leadingCloses > 0) {
+            braceDepth = std::max(0, braceDepth - leadingCloses);
+        }
+
         std::istringstream ls(line);
         std::string firstWord;
         ls >> firstWord;
         std::string secondWord;
         ls >> secondWord;
 
-        if (firstWord == "Declares" || firstWord == "Takes" || firstWord == "Implements") {
+        if (braceDepth == 0 && (firstWord == "Declares" || firstWord == "Takes" || firstWord == "Proves" || firstWord == "Implements")) {
             flushDecls(1);
             inDecl = (firstWord == "Declares" || firstWord == "Takes");
             indent = 0;
@@ -4317,7 +4550,7 @@ std::string formatLoomSource(const std::string& content) {
             continue;
         }
         bool isRecordHeader = (firstWord == "Record" || ((firstWord == "Tagged" || firstWord == "Packed") && secondWord == "Record"));
-        if (firstWord == "Block" || isRecordHeader || firstWord == "Enum") {
+        if (braceDepth == 0 && (firstWord == "Block" || isRecordHeader || firstWord == "Enum")) {
             flushDecls(1);
             inDecl = isRecordHeader;
             indent = 0;
@@ -4325,7 +4558,7 @@ std::string formatLoomSource(const std::string& content) {
             indent = 1;
             continue;
         }
-        if (firstWord == "End") {
+        if (braceDepth == 0 && firstWord == "End") {
             flushDecls(1);
             inDecl = false;
             if (secondWord == "If" || secondWord == "Loop") {
@@ -4341,14 +4574,14 @@ std::string formatLoomSource(const std::string& content) {
             }
             continue;
         }
-        if (firstWord == "Produces") {
+        if (braceDepth == 0 && firstWord == "Produces") {
             flushDecls(1);
             inDecl = false;
             outLines[i] = line;
             continue;
         }
         if (firstWord == "Match") {
-            outLines[i] = std::string(indent * 4, ' ') + line;
+            outLines[i] = std::string((indent + braceDepth) * 4, ' ') + line;
             inMatch = true;
             continue;
         }
@@ -4363,16 +4596,16 @@ std::string formatLoomSource(const std::string& content) {
             continue;
         }
         if (firstWord == "If" || firstWord == "Loop") {
-            outLines[i] = std::string(indent * 4, ' ') + line;
+            outLines[i] = std::string((indent + braceDepth) * 4, ' ') + line;
             indent++;
             continue;
         }
         if (firstWord == "Else") {
-            outLines[i] = std::string(std::max(0, indent - 1) * 4, ' ') + line;
+            outLines[i] = std::string(std::max(0, indent + braceDepth - 1) * 4, ' ') + line;
             continue;
         }
 
-        if (inDecl && line.find(':') != std::string::npos) {
+        if (inDecl && braceDepth == 0 && netDelta == 0 && line.find(':') != std::string::npos) {
             size_t colonPos = line.find(':');
             std::string idPart = trim(line.substr(0, colonPos));
             std::string rest = trim(line.substr(colonPos + 1));
@@ -4386,7 +4619,12 @@ std::string formatLoomSource(const std::string& content) {
             declIndices.push_back(i);
         } else {
             flushDecls(1);
-            outLines[i] = std::string(indent * 4, ' ') + line;
+            outLines[i] = std::string((indent + braceDepth) * 4, ' ') + line;
+            if (netDelta > 0) {
+                braceDepth += netDelta;
+            } else if (netDelta < 0) {
+                braceDepth = std::max(0, braceDepth + netDelta);
+            }
         }
     }
     flushDecls(1);
@@ -4509,9 +4747,9 @@ void runLsp(const char* argv0) {
 }
 
 void usage() {
-    std::cout << "Loom workspace tool 1.7.0\n\nUsage:\n"
-                 "  loom new [--rp2040] <name>\n"\
-                 "  loom init [--rp2040] [name]\n"\
+    std::cout << "Loom workspace tool 2.0.0\n\nUsage:\n"
+                 "  loom new [--rp2040|--stm32] <name>\n"\
+                 "  loom init [--rp2040|--stm32] [name]\n"\
                  "  loom add <package> [--version <req>] [--path <path>] [--git <url>] [--branch <branch>]\n"\
                  "  loom get [toolchain|library] <name>\n"\
                  "  loom set [toolchain|default] <name>\n"
@@ -4565,7 +4803,7 @@ void usage() {
                  "  --release                  Aggressive optimizations (-O3, native host CPU features, dead strip)\n"
                  "  --size                     Optimize for minimal binary size (-Oz, -Wl,-dead_strip, strip symbols)\n"
                  "  -g, --debug                Emit full DWARF debug info for lldb/gdb source-level stepping\n"
-                 "  --sanitize=<val>           Enable LLVM sanitizers (address, undefined, thread)\n"
+                 "  --sanitize=<val>           Enable sanitizers (address, undefined, leak, stack, bounds, overflow)\n"
                  "  --safety-profile           Enforce strict safety rules (bounded loops, stack, no recursion)\n"
                  "  --strict-bsp               Run overflow/safety checks on SDK/BSP modules too\n"
                  "  --emit-c-header <path>     Generate C FFI header from Loom exports (loom build)\n"
@@ -4587,17 +4825,19 @@ int main(int argc, char** argv) {
     try {
         if (argc == 1 || std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h") { usage(); return 0; }
         const std::string command = argv[1];
-        if (command == "--version" || command == "-V") { std::cout << "loom 1.7.0\n"; return 0; }
+        if (command == "--version" || command == "-V") { std::cout << "loom 2.0.0\n"; return 0; }
         if (command == "init") {
             bool rp2040 = false;
+            bool stm32 = false;
             std::string name;
             for (int i = 2; i < argc; ++i) {
                 std::string arg = argv[i];
                 if (arg == "--rp2040" || arg == "-rp2040") rp2040 = true;
+                else if (arg == "--stm32" || arg == "-stm32" || arg == "--stm32f411") stm32 = true;
                 else if (name.empty()) name = arg;
-                else throw Error("unexpected argument: '" + arg + "' (usage: loom init [--rp2040] [name])");
+                else throw Error("unexpected argument: '" + arg + "' (usage: loom init [--rp2040|--stm32] [name])");
             }
-            initProject(name, rp2040);
+            initProject(name, rp2040, stm32);
             return 0;
         }
         if (command == "add") {
@@ -4704,17 +4944,19 @@ int main(int argc, char** argv) {
             }
         }
         if (command == "new") {
-            if (argc < 3) throw Error("usage: loom new [--rp2040] <name>");
+            if (argc < 3) throw Error("usage: loom new [--rp2040|--stm32] <name>");
             bool rp2040 = false;
+            bool stm32 = false;
             std::string name;
             for (int i = 2; i < argc; ++i) {
                 std::string arg = argv[i];
                 if (arg == "--rp2040" || arg == "-rp2040") rp2040 = true;
+                else if (arg == "--stm32" || arg == "-stm32" || arg == "--stm32f411") stm32 = true;
                 else if (name.empty()) name = arg;
-                else throw Error("unexpected argument: '" + arg + "' (usage: loom new [--rp2040] <name>)");
+                else throw Error("unexpected argument: '" + arg + "' (usage: loom new [--rp2040|--stm32] <name>)");
             }
-            if (name.empty()) throw Error("project name is required (usage: loom new [--rp2040] <name>)");
-            createProject(name, rp2040); return 0;
+            if (name.empty()) throw Error("project name is required (usage: loom new [--rp2040|--stm32] <name>)");
+            createProject(name, rp2040, stm32); return 0;
         }
         if (command == "test") {
             fs::path config = "config.toml";
@@ -4851,8 +5093,13 @@ int main(int argc, char** argv) {
             std::string cliCpu;
             std::string emitCHeader;
             std::string diagnosticFormat;
+            std::vector<std::string> programArgs;
             for (int i = 2; i < argc; ++i) {
                 const std::string arg = argv[i];
+                if (arg == "--" && command == "run") {
+                    for (int j = i + 1; j < argc; ++j) programArgs.push_back(argv[j]);
+                    break;
+                }
                 if (arg == "--help" || arg == "-h") { usage(); return 0; }
                 else if (arg == "--release" && (command == "build" || command == "run")) release = true;
                 else if ((arg == "--size" || arg == "-Oz") && (command == "build" || command == "run")) { sizeOpt = true; release = true; }
@@ -4876,6 +5123,9 @@ int main(int argc, char** argv) {
                 else if (arg == "--output" && i + 1 < argc && command == "graph") graphOutput = fs::path(argv[++i]);
                 else if (arg == "--format" && i + 1 < argc && command == "graph") graphFormat = argv[++i];
                 else if (arg == "--view" && i + 1 < argc && command == "graph") graphView = argv[++i];
+                else if (command == "run") {
+                    programArgs.push_back(arg);
+                }
                 else {
                     std::string sug = suggestClosest(arg, {
                         "--release", "--size", "--debug", "--sanitize=", "--no-cache",
@@ -4892,7 +5142,7 @@ int main(int argc, char** argv) {
             if (command == "graph" && graphView != "calls" && graphView != "data") throw Error("unsupported graph view '" + graphView + "'", "L0004", "use --view calls or --view data");
             if (command == "build") buildProject(config, argv[0], release, verbose, quiet || (diagnosticFormat == "json"), optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, cliCpu, emitCHeader, diagnosticFormat);
             else if (command == "check") checkProject(config, argv[0], verbose, quiet, cliToolchain, safetyProfile, strictBsp, diagnosticFormat);
-            else if (command == "run") runProject(config, argv[0], release, verbose, optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, quiet, cliCpu, diagnosticFormat);
+            else if (command == "run") runProject(config, argv[0], release, verbose, optReport, cliToolchain, debug, sanitize, noCache, cliTarget, sizeOpt, safetyProfile, strictBsp, quiet, cliCpu, diagnosticFormat, programArgs);
             else if (command == "graph") graphProject(config, argv[0], graphOutput, check, graphView, graphFormat, cliToolchain);
             else cleanProject(config);
             return 0;

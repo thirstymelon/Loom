@@ -408,6 +408,8 @@ class Generator {
     };
     std::vector<LoopTarget> loops;
     std::vector<const Stmt*> activeEnsures;
+    std::unordered_set<std::string> currentGhostLocals;
+    llvm::BasicBlock* activeTryFallbackBB = nullptr;
     std::unordered_map<std::string, const RecordDecl*> recordDecls;
     std::unordered_map<std::string, const Function*> functionDecls;
     std::vector<std::pair<std::string, Type>> currentFunctionDrops;
@@ -451,6 +453,10 @@ class Generator {
     bool baremetal = false;
     OptReport* optReport = nullptr;
     bool emitDebug = false;
+    bool sanitizeAddress = false;
+    bool sanitizeStack = false;
+    bool sanitizeBounds = false;
+    bool sanitizeOverflow = false;
     std::unordered_set<std::string> currentLocalArrays;
     std::string provenParallelIndex;
     std::unique_ptr<llvm::DIBuilder> dibuilder;
@@ -461,6 +467,36 @@ class Generator {
     void setDebugLoc(int line, int col = 1) {
         if (emitDebug && dibuilder && !diScopes.empty() && line > 0) {
             builder.SetCurrentDebugLocation(llvm::DILocation::get(context, line, col > 0 ? col : 1, diScopes.back()));
+        }
+    }
+
+    llvm::DIType* toDIType(const Type& t) {
+        if (!dibuilder) return nullptr;
+        switch (t.kind) {
+            case TypeKind::Boolean:
+                return dibuilder->createBasicType("Boolean", 8, llvm::dwarf::DW_ATE_boolean);
+            case TypeKind::Character:
+                return dibuilder->createBasicType("Character", 32, llvm::dwarf::DW_ATE_UTF);
+            case TypeKind::Signed:
+                return dibuilder->createBasicType("Signed_" + std::to_string(t.bits), t.bits, llvm::dwarf::DW_ATE_signed);
+            case TypeKind::Unsigned:
+                return dibuilder->createBasicType("Unsigned_" + std::to_string(t.bits), t.bits, llvm::dwarf::DW_ATE_unsigned);
+            case TypeKind::Float:
+                return dibuilder->createBasicType("Float_" + std::to_string(t.bits), t.bits, llvm::dwarf::DW_ATE_float);
+            case TypeKind::Pointer:
+            case TypeKind::String:
+            case TypeKind::Text:
+            case TypeKind::Vector:
+            case TypeKind::HMap:
+            case TypeKind::FileHandle:
+                return dibuilder->createPointerType(
+                    dibuilder->createBasicType("byte", 8, llvm::dwarf::DW_ATE_unsigned_char),
+                    module->getDataLayout().getPointerSizeInBits());
+            default: {
+                const auto& layout = module->getDataLayout();
+                uint64_t sz = layout.getTypeSizeInBits(loomType(t));
+                return dibuilder->createBasicType(t.name.empty() ? "Value" : t.name, sz > 0 ? sz : 64, llvm::dwarf::DW_ATE_unsigned);
+            }
         }
     }
     std::unique_ptr<ConstEvaluator> constEvaluator;
@@ -723,7 +759,7 @@ class Generator {
         llvm::Value* index = builder.CreateLoad(builder.getInt64Ty(), indexSlot);
         builder.CreateCondBr(builder.CreateICmpULT(index, endArg), body, exit);
         builder.SetInsertPoint(body);
-        llvm::Value* sourceIndex = builder.CreateAdd(index, builder.getInt64(1), "loom.index.onebased");
+        llvm::Value* sourceIndex = builder.CreateAdd(index, builder.getInt64(1));
         if (sourceIndex->getType() != loomType(types.at(s.loopVar)))
             sourceIndex = builder.CreateIntCast(sourceIndex, loomType(types.at(s.loopVar)), false);
         builder.CreateStore(sourceIndex, loopValueSlot);
@@ -824,6 +860,8 @@ class Generator {
             return builder.CreateExtractValue(val, 0, "text.as.str");
         }
         llvm::Type* dstLlvm = loomType(dst);
+        if (src.kind == TypeKind::String && dst.kind == TypeKind::Pointer)
+            return val;
         if ((src.kind == TypeKind::Pointer || src.kind == TypeKind::NullType) &&
             (dst.kind == TypeKind::Pointer || dst.kind == TypeKind::NullType))
             return val;
@@ -912,10 +950,18 @@ class Generator {
         }
         if (e.kind == Expr::Kind::Index) {
             Type targetType = analyzer.typeOf(*e.left);
+            Type idxType = analyzer.typeOf(*e.right);
             llvm::Value* idx = emit(*e.right);
-            if (idx->getType() != builder.getInt64Ty())
-                idx = builder.CreateZExtOrTrunc(idx, builder.getInt64Ty());
+            if (idx->getType() != builder.getInt64Ty()) {
+                idx = (idxType.kind == TypeKind::Signed)
+                    ? builder.CreateSExtOrTrunc(idx, builder.getInt64Ty())
+                    : builder.CreateZExtOrTrunc(idx, builder.getInt64Ty());
+            }
             llvm::Value* idx0 = builder.CreateSub(idx, builder.getInt64(1), "idx0");
+            llvm::Value* cachedTarget = nullptr;
+            if (targetType.kind == TypeKind::Slice || targetType.kind == TypeKind::Text || targetType.kind == TypeKind::String) {
+                cachedTarget = emit(*e.left);
+            }
 
             bool staticallyInBounds = false;
             if (targetType.kind == TypeKind::Array && !provenParallelIndex.empty() &&
@@ -939,16 +985,13 @@ class Generator {
                 if (targetType.kind == TypeKind::Array) {
                     lenVal = builder.getInt64(targetType.arraySize);
                 } else if (targetType.kind == TypeKind::Slice) {
-                    llvm::Value* sliceVal = emit(*e.left);
-                    lenVal = builder.CreateExtractValue(sliceVal, 1, "slice.len");
+                    lenVal = builder.CreateExtractValue(cachedTarget, 1, "slice.len");
                 } else if (targetType.kind == TypeKind::Text) {
-                    llvm::Value* textVal = emit(*e.left);
-                    lenVal = builder.CreateExtractValue(textVal, 1, "text.len");
+                    lenVal = builder.CreateExtractValue(cachedTarget, 1, "text.len");
                 } else if (targetType.kind == TypeKind::String) {
-                    llvm::Value* stringVal = emit(*e.left);
                     auto* strlenType = llvm::FunctionType::get(builder.getInt64Ty(), {builder.getPtrTy()}, false);
                     auto strlenCallee = module->getOrInsertFunction("strlen", strlenType);
-                    lenVal = builder.CreateCall(strlenCallee, {stringVal}, "string.len");
+                    lenVal = builder.CreateCall(strlenCallee, {cachedTarget}, "string.len");
                 }
                 if (lenVal) {
                     llvm::Value* ge1 = builder.CreateICmpSGE(idx, builder.getInt64(1), "check.ge1");
@@ -970,7 +1013,7 @@ class Generator {
                 llvm::Value* vecAddr = address(*e.left);
                 auto* getFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getInt64Ty()}, false);
                 auto getCallee = module->getOrInsertFunction("loom_vec_get", getFnTy);
-                return builder.CreateCall(getCallee, {vecAddr, idx}, "vec.elem.addr");
+                return builder.CreateCall(getCallee, {vecAddr, idx0}, "vec.elem.addr");
             }
             if (targetType.kind == TypeKind::Array) {
                 llvm::Value* baseAddr = address(*e.left);
@@ -978,8 +1021,7 @@ class Generator {
                 return builder.CreateInBoundsGEP(loomType(targetType), baseAddr, {zero, idx0}, "array.elem.addr");
             }
             if (targetType.kind == TypeKind::Slice) {
-                llvm::Value* sliceVal = emit(*e.left);
-                llvm::Value* dataPtr = builder.CreateExtractValue(sliceVal, 0, "slice.ptr");
+                llvm::Value* dataPtr = builder.CreateExtractValue(cachedTarget, 0, "slice.ptr");
                 Type elemType = *targetType.pointeeType;
                 return builder.CreateInBoundsGEP(loomType(elemType), dataPtr, {idx0}, "slice.elem.addr");
             }
@@ -989,13 +1031,16 @@ class Generator {
                 return builder.CreateInBoundsGEP(loomType(elemType), dataPtr, {idx0}, "ptr.elem.addr");
             }
             if (targetType.kind == TypeKind::String) {
-                llvm::Value* strPtr = emit(*e.left);
-                return builder.CreateInBoundsGEP(builder.getInt8Ty(), strPtr, {idx0}, "string.elem.addr");
+                return builder.CreateInBoundsGEP(builder.getInt8Ty(), cachedTarget, {idx0}, "string.elem.addr");
             }
             if (targetType.kind == TypeKind::Text) {
-                llvm::Value* textVal = emit(*e.left);
-                llvm::Value* dataPtr = builder.CreateExtractValue(textVal, 0, "text.ptr");
+                llvm::Value* dataPtr = builder.CreateExtractValue(cachedTarget, 0, "text.ptr");
                 return builder.CreateInBoundsGEP(builder.getInt8Ty(), dataPtr, {idx0}, "text.byte.addr");
+            }
+            if (targetType.kind == TypeKind::Tuple) {
+                llvm::Value* tupAddr = address(*e.left);
+                unsigned fieldIdx = static_cast<unsigned>(e.right->magnitude - 1);
+                return builder.CreateStructGEP(loomType(targetType), tupAddr, fieldIdx, "tuple.elem.addr");
             }
         }
         throw Error("internal error: expression is not an addressable lvalue");
@@ -1124,7 +1169,7 @@ class Generator {
     std::vector<SpawnedTaskInfo> spawnedTaskInfos;
 
     llvm::Value* emitRangeCheck(llvm::Value* val, const Expr& e) {
-        if (!e.needsRuntimeRangeCheck || !e.rangeCheckTargetType.hasRange) return val;
+        if (!e.needsRuntimeRangeCheck || !e.rangeCheckTargetType.hasRange || analyzer.proofRegistry.isSafe(&e)) return val;
         const Type& t = e.rangeCheckTargetType;
         auto* fn = builder.GetInsertBlock()->getParent();
         auto* failBB = llvm::BasicBlock::Create(context, "range.trap", fn);
@@ -1436,6 +1481,24 @@ class Generator {
 
             return builder.CreateCall(getLoomTaskSpawn(), {tramp, argsPtr, builder.getInt64(argsSize), builder.getInt64(resSize)}, "task_handle");
         }
+        if (e.kind == Expr::Kind::Declassify) {
+            return emit(*e.left);
+        }
+        if (e.kind == Expr::Kind::Comptime) {
+            if (constEvaluator) {
+                std::unordered_map<std::string, ConstVal> emptyEnv;
+                auto cv = constEvaluator->evalExpr(*e.left, emptyEnv);
+                if (cv.isKnown()) {
+                    if (cv.kind == ConstKind::Integer) {
+                        uint64_t v = cv.isNegative ? (0 - cv.intVal) : cv.intVal;
+                        return llvm::ConstantInt::get(loomType(analyzer.typeOf(e)), v, cv.isNegative);
+                    }
+                    if (cv.kind == ConstKind::Floating) return llvm::ConstantFP::get(loomType(analyzer.typeOf(e)), cv.floatVal);
+                    if (cv.kind == ConstKind::Boolean) return builder.getInt1(cv.boolVal);
+                }
+            }
+            return emit(*e.left);
+        }
         if (e.kind == Expr::Kind::Join) {
             llvm::Value* taskVal = emit(*e.arguments[0]);
             Type retType = analyzer.typeOf(e);
@@ -1496,7 +1559,7 @@ class Generator {
                 auto getFn = module->getOrInsertFunction("loom_vec_get",
                     llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getInt64Ty()}, false));
                 for (unsigned i = 0; i < count; ++i) {
-                    llvm::Value* elemAddr = builder.CreateCall(getFn, {tempSlot, builder.getInt64(i + 1)}, "vec.lit.elem.addr");
+                    llvm::Value* elemAddr = builder.CreateCall(getFn, {tempSlot, builder.getInt64(i)}, "vec.lit.elem.addr");
                     llvm::Value* val = emit(*e.arguments[i]);
                     builder.CreateStore(val, elemAddr);
                 }
@@ -1521,6 +1584,19 @@ class Generator {
         }
         if (e.kind == Expr::Kind::HMapLiteral) {
             Type mapType = analyzer.typeOf(e);
+            if (mapType.kind == TypeKind::Record) {
+                llvm::Type* llvmRecType = loomType(mapType);
+                llvm::Value* recVal = llvm::UndefValue::get(llvmRecType);
+                if (analyzer.isTaggedRecord(mapType.name) && vtableGlobals.count(mapType.name)) {
+                    recVal = builder.CreateInsertValue(recVal, vtableGlobals.at(mapType.name), 0, "rec.vptr");
+                }
+                for (std::size_t i = 0; i + 1 < e.arguments.size(); i += 2) {
+                    unsigned fieldIdx = llvmFieldIndex(mapType.name, e.arguments[i]->text);
+                    llvm::Value* fieldVal = emit(*e.arguments[i + 1]);
+                    recVal = builder.CreateInsertValue(recVal, fieldVal, fieldIdx, "rec.field");
+                }
+                return recVal;
+            }
             Type keyType = *mapType.keyType;
             Type valType = *mapType.valueType;
             uint32_t keyKind = (keyType.kind == TypeKind::String) ? 1 : 0;
@@ -1584,6 +1660,15 @@ class Generator {
         if (e.kind == Expr::Kind::NullLiteral) {
             return llvm::ConstantPointerNull::get(builder.getPtrTy());
         }
+        if (e.kind == Expr::Kind::Nothing) {
+            if (e.targetType.kind == TypeKind::String) {
+                return getStringLiteral("");
+            }
+            if (e.targetType.kind == TypeKind::NullType || e.targetType.kind == TypeKind::Invalid) {
+                return llvm::ConstantPointerNull::get(builder.getPtrTy());
+            }
+            return llvm::Constant::getNullValue(loomType(e.targetType));
+        }
         if (e.kind == Expr::Kind::Cast) {
             llvm::Value* val = emit(*e.left);
             Type srcType = analyzer.typeOf(*e.left);
@@ -1613,7 +1698,10 @@ class Generator {
                 Type keyType = *containerType.keyType;
                 Type valType = *containerType.valueType;
                 llvm::Value* resPtr = nullptr;
-                if (keyType.kind == TypeKind::String) {
+                if (keyType.kind == TypeKind::String || keyType.kind == TypeKind::Text) {
+                    if (keyVal->getType()->isStructTy()) {
+                        keyVal = builder.CreateExtractValue(keyVal, 0, "text.as.str");
+                    }
                     auto* getFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getPtrTy()}, false);
                     auto getCallee = module->getOrInsertFunction("loom_hmap_get_str", getFnTy);
                     resPtr = builder.CreateCall(getCallee, {mapVal, keyVal}, "hmap.get");
@@ -1640,7 +1728,13 @@ class Generator {
             }
             if (containerType.kind == TypeKind::String || containerType.kind == TypeKind::Text) {
                 llvm::Value* byteAddr = address(e);
-                return builder.CreateLoad(builder.getInt8Ty(), byteAddr, "str.byte");
+                llvm::Value* byteVal = builder.CreateLoad(builder.getInt8Ty(), byteAddr, "str.byte");
+                return builder.CreateZExt(byteVal, builder.getInt32Ty(), "str.char");
+            }
+            if (containerType.kind == TypeKind::Tuple) {
+                llvm::Value* tupVal = emit(*e.left);
+                unsigned fieldIdx = static_cast<unsigned>(e.right->magnitude - 1);
+                return builder.CreateExtractValue(tupVal, fieldIdx, "tuple.elem");
             }
             Type elemType = analyzer.typeOf(e);
             llvm::Value* elemAddr = address(e);
@@ -1705,12 +1799,15 @@ class Generator {
                 endVal = builder.CreateZExtOrTrunc(endVal, builder.getInt64Ty());
             if (containerType.kind == TypeKind::Text) {
                 llvm::Value* textSlot = address(*e.left);
+                llvm::Value* startIdx0 = builder.CreateSub(startVal, builder.getInt64(1), "text.start0");
                 auto* subFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getInt64Ty(), builder.getInt64Ty()}, false);
                 auto subCallee = module->getOrInsertFunction("loom_text_subslice", subFnTy);
-                return builder.CreateCall(subCallee, {textSlot, startVal, endVal}, "text.subslice");
+                return builder.CreateCall(subCallee, {textSlot, startIdx0, endVal}, "text.subslice");
             }
             llvm::Value* startIdx0 = builder.CreateSub(startVal, builder.getInt64(1), "subslice.start0");
-            llvm::Value* subLen = builder.CreateAdd(builder.CreateSub(endVal, startVal), builder.getInt64(1), "subslice.len");
+            llvm::Value* nonEmpty = builder.CreateICmpSGE(endVal, startVal, "subslice.nonempty");
+            llvm::Value* rawLen = builder.CreateSub(endVal, startIdx0, "subslice.rawlen");
+            llvm::Value* subLen = builder.CreateSelect(nonEmpty, rawLen, builder.getInt64(0), "subslice.len");
             Type elemType = *containerType.pointeeType;
             llvm::Value* subPtr = nullptr;
             if (containerType.kind == TypeKind::Array) {
@@ -1737,8 +1834,8 @@ class Generator {
         }
         if (e.kind == Expr::Kind::Try) {
             llvm::Value* unionVal = emit(*e.left);
-            llvm::Value* errCode = builder.CreateExtractValue(unionVal, 0, "try.err");
-            llvm::Value* isErr = builder.CreateICmpNE(errCode, llvm::ConstantInt::get(errCode->getType(), 0), "try.is_err");
+            llvm::Value* isErr = builder.CreateExtractValue(unionVal, 0, "try.is_err");
+            llvm::Value* errCode = builder.CreateExtractValue(unionVal, 1, "try.err");
             auto* okBB = llvm::BasicBlock::Create(context, "try.ok", current);
             auto* errBB = llvm::BasicBlock::Create(context, "try.err_exit", current);
             builder.CreateCondBr(isErr, errBB, okBB);
@@ -1746,7 +1843,9 @@ class Generator {
             if (e.right) {
                 auto* mergeBB = llvm::BasicBlock::Create(context, "try.merge", current);
                 builder.SetInsertPoint(okBB);
-                llvm::Value* okVal = builder.CreateExtractValue(unionVal, 1, "try.val");
+                llvm::Value* okVal = (unionVal->getType()->getStructNumElements() > 2)
+                    ? builder.CreateExtractValue(unionVal, 2, "try.val")
+                    : llvm::Constant::getNullValue(builder.getInt32Ty());
                 auto* okEndBB = builder.GetInsertBlock();
                 builder.CreateBr(mergeBB);
 
@@ -1763,20 +1862,28 @@ class Generator {
             }
 
             builder.SetInsertPoint(errBB);
-            for (auto it = activeEnsures.rbegin(); it != activeEnsures.rend(); ++it) {
-                emitEnsureStmt(**it);
+            if (activeTryFallbackBB) {
+                builder.CreateBr(activeTryFallbackBB);
+            } else {
+                for (auto it = activeEnsures.rbegin(); it != activeEnsures.rend(); ++it) {
+                    emitEnsureStmt(**it);
+                }
+                llvm::Value* errRet = llvm::UndefValue::get(current->getReturnType());
+                errRet = builder.CreateInsertValue(errRet, builder.getInt1(true), 0);
+                errRet = builder.CreateInsertValue(errRet, errCode, 1);
+                builder.CreateRet(errRet);
             }
-            llvm::Value* errRet = llvm::UndefValue::get(current->getReturnType());
-            errRet = builder.CreateInsertValue(errRet, errCode, 0);
-            builder.CreateRet(errRet);
 
             builder.SetInsertPoint(okBB);
-            return builder.CreateExtractValue(unionVal, 1, "try.val");
+            if (unionVal->getType()->getStructNumElements() > 2) {
+                return builder.CreateExtractValue(unionVal, 2, "try.val");
+            }
+            return llvm::Constant::getNullValue(builder.getInt32Ty());
         }
         if (e.kind == Expr::Kind::OnError) {
             llvm::Value* unionVal = emit(*e.left);
-            llvm::Value* errCode = builder.CreateExtractValue(unionVal, 0, "on_err.code");
-            llvm::Value* isErr = builder.CreateICmpNE(errCode, llvm::ConstantInt::get(errCode->getType(), 0), "on_err.is_err");
+            llvm::Value* isErr = builder.CreateExtractValue(unionVal, 0, "on_err.is_err");
+            llvm::Value* errCode = builder.CreateExtractValue(unionVal, 1, "on_err.code");
 
             std::string action = "";
             for (char c : e.text) action += (char)std::tolower(static_cast<unsigned char>(c));
@@ -1799,10 +1906,10 @@ class Generator {
                 builder.SetInsertPoint(okBB);
                 Type inner = analyzer.typeOf(*e.left);
                 inner.errorType = nullptr;
-                if (inner.kind == TypeKind::NullType) {
+                if (inner.kind == TypeKind::NullType || unionVal->getType()->getStructNumElements() <= 2) {
                     return llvm::Constant::getNullValue(builder.getInt32Ty());
                 }
-                return builder.CreateExtractValue(unionVal, 1, "on_err.val");
+                return builder.CreateExtractValue(unionVal, 2, "on_err.val");
             } else if (action == "propagate" || action == "return") {
                 auto* okBB = llvm::BasicBlock::Create(context, "on_err.ok", current);
                 auto* errBB = llvm::BasicBlock::Create(context, "on_err.err_exit", current);
@@ -1813,16 +1920,17 @@ class Generator {
                     emitEnsureStmt(**it);
                 }
                 llvm::Value* errRet = llvm::UndefValue::get(current->getReturnType());
-                errRet = builder.CreateInsertValue(errRet, errCode, 0);
+                errRet = builder.CreateInsertValue(errRet, builder.getInt1(true), 0);
+                errRet = builder.CreateInsertValue(errRet, errCode, 1);
                 builder.CreateRet(errRet);
 
                 builder.SetInsertPoint(okBB);
                 Type inner = analyzer.typeOf(*e.left);
                 inner.errorType = nullptr;
-                if (inner.kind == TypeKind::NullType) {
+                if (inner.kind == TypeKind::NullType || unionVal->getType()->getStructNumElements() <= 2) {
                     return llvm::Constant::getNullValue(builder.getInt32Ty());
                 }
-                return builder.CreateExtractValue(unionVal, 1, "on_err.val");
+                return builder.CreateExtractValue(unionVal, 2, "on_err.val");
             } else { // "ignore"
                 Type inner = analyzer.typeOf(*e.left);
                 inner.errorType = nullptr;
@@ -2251,19 +2359,40 @@ class Generator {
                             else m = 1;
                             auto* openFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getInt32Ty(), builder.getPtrTy()}, false);
                             auto openCallee = module->getOrInsertFunction("loom_file_open", openFnTy);
-                            return builder.CreateCall(openCallee, {pathVal, builder.getInt32(m), errSlot});
+                            llvm::Value* fh = builder.CreateCall(openCallee, {pathVal, builder.getInt32(m), errSlot});
+                            if (activeTryFallbackBB) {
+                                auto* isNull = builder.CreateIsNull(fh, "open.null");
+                                auto* openOkBB = llvm::BasicBlock::Create(context, "open.ok", current);
+                                builder.CreateCondBr(isNull, activeTryFallbackBB, openOkBB);
+                                builder.SetInsertPoint(openOkBB);
+                            }
+                            return fh;
                         } else {
                             llvm::Value* modeVal = emit(*e.arguments[1]);
                             auto* openModeFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getPtrTy(), builder.getPtrTy()}, false);
                             auto openModeCallee = module->getOrInsertFunction("loom_file_open_mode", openModeFnTy);
-                            return builder.CreateCall(openModeCallee, {pathVal, modeVal, errSlot});
+                            llvm::Value* fh = builder.CreateCall(openModeCallee, {pathVal, modeVal, errSlot});
+                            if (activeTryFallbackBB) {
+                                auto* isNull = builder.CreateIsNull(fh, "open.null");
+                                auto* openOkBB = llvm::BasicBlock::Create(context, "open.ok", current);
+                                builder.CreateCondBr(isNull, activeTryFallbackBB, openOkBB);
+                                builder.SetInsertPoint(openOkBB);
+                            }
+                            return fh;
                         }
                     } else {
                         llvm::Value* rawMode = emit(*e.arguments[1]);
                         llvm::Value* modeIntVal = builder.CreateIntCast(rawMode, builder.getInt32Ty(), false);
                         auto* openFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getInt32Ty(), builder.getPtrTy()}, false);
                         auto openCallee = module->getOrInsertFunction("loom_file_open", openFnTy);
-                        return builder.CreateCall(openCallee, {pathVal, modeIntVal, errSlot});
+                        llvm::Value* fh = builder.CreateCall(openCallee, {pathVal, modeIntVal, errSlot});
+                        if (activeTryFallbackBB) {
+                            auto* isNull = builder.CreateIsNull(fh, "open.null");
+                            auto* openOkBB = llvm::BasicBlock::Create(context, "open.ok", current);
+                            builder.CreateCondBr(isNull, activeTryFallbackBB, openOkBB);
+                            builder.SetInsertPoint(openOkBB);
+                        }
+                        return fh;
                     }
                 }
                 if (e.text == "Read_All") {
@@ -2273,6 +2402,14 @@ class Generator {
                     builder.CreateStore(builder.getInt32(0), errSlot);
                     llvm::Value* pathVal = emit(*e.arguments[0]);
                     return builder.CreateCall(readAllCallee, {pathVal, errSlot});
+                }
+                if (e.text == "Read_All_Handle") {
+                    auto* readAllFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getPtrTy()}, false);
+                    auto readAllCallee = module->getOrInsertFunction("loom_file_read_all_handle", readAllFnTy);
+                    auto* errSlot = builder.CreateAlloca(builder.getInt32Ty(), nullptr, "file.err");
+                    builder.CreateStore(builder.getInt32(0), errSlot);
+                    llvm::Value* handle = emit(*e.arguments[0]);
+                    return builder.CreateCall(readAllCallee, {handle, errSlot});
                 }
                 if (e.text == "Read_File") {
                     auto* readFnTy = llvm::FunctionType::get(builder.getInt64Ty(), {builder.getPtrTy(), builder.getPtrTy(), builder.getInt64Ty(), builder.getPtrTy()}, false);
@@ -2410,16 +2547,109 @@ class Generator {
                     return llvm::ConstantPointerNull::get(builder.getPtrTy());
                 }
             }
+            auto getTextBufAndLen = [&](const Expr& tex, llvm::Value*& dataPtr, llvm::Value*& lenVal) {
+                Type tt = analyzer.typeOf(tex);
+                llvm::Value* tv = emit(tex);
+                if (tt.kind == TypeKind::Text) {
+                    dataPtr = builder.CreateExtractValue(tv, 0, "txt.ptr");
+                    lenVal = builder.CreateExtractValue(tv, 1, "txt.len");
+                } else {
+                    dataPtr = tv;
+                    auto* strlenTy = llvm::FunctionType::get(builder.getInt64Ty(), {builder.getPtrTy()}, false);
+                    auto strlenCallee = module->getOrInsertFunction("strlen", strlenTy);
+                    auto* isNull = builder.CreateICmpEQ(dataPtr, llvm::ConstantPointerNull::get(builder.getPtrTy()));
+                    auto* safePtr = builder.CreateSelect(isNull, getStringLiteral(""), dataPtr);
+                    lenVal = builder.CreateCall(strlenCallee, {safePtr}, "str.len");
+                    dataPtr = safePtr;
+                }
+            };
+            if (e.left) {
+                Type recvType = analyzer.typeOf(*e.left);
+                if (recvType.kind == TypeKind::Character &&
+                    (e.text == "Is_Digit" || e.text == "Is_Alpha" || e.text == "Is_Alnum" || e.text == "Is_Whitespace")) {
+                    llvm::Value* ch = emit(*e.left);
+                    if (ch->getType() != builder.getInt32Ty())
+                        ch = builder.CreateZExtOrTrunc(ch, builder.getInt32Ty());
+                    auto inRange = [&](uint32_t lo, uint32_t hi) {
+                        return builder.CreateAnd(
+                            builder.CreateICmpUGE(ch, builder.getInt32(lo)),
+                            builder.CreateICmpULE(ch, builder.getInt32(hi)));
+                    };
+                    if (e.text == "Is_Digit") return inRange('0', '9');
+                    if (e.text == "Is_Alpha") return builder.CreateOr(inRange('a', 'z'), inRange('A', 'Z'));
+                    if (e.text == "Is_Alnum") return builder.CreateOr(inRange('0', '9'), builder.CreateOr(inRange('a', 'z'), inRange('A', 'Z')));
+                    return builder.CreateOr(
+                        builder.CreateOr(builder.CreateICmpEQ(ch, builder.getInt32(' ')), builder.CreateICmpEQ(ch, builder.getInt32('\t'))),
+                        builder.CreateOr(builder.CreateICmpEQ(ch, builder.getInt32('\n')), builder.CreateICmpEQ(ch, builder.getInt32('\r'))));
+                }
+                if ((recvType.kind == TypeKind::Text || recvType.kind == TypeKind::String) &&
+                    (e.text == "Substring" || e.text == "Starts_With" || e.text == "Ends_With" ||
+                     e.text == "Find" || e.text == "Trim" || e.text == "Split")) {
+                    llvm::Value *dPtr = nullptr, *dLen = nullptr;
+                    getTextBufAndLen(*e.left, dPtr, dLen);
+                    if (e.text == "Substring") {
+                        llvm::Value* s1 = emit(*e.arguments[0]);
+                        llvm::Value* e1 = emit(*e.arguments[1]);
+                        if (s1->getType() != builder.getInt64Ty()) s1 = builder.CreateZExtOrTrunc(s1, builder.getInt64Ty());
+                        if (e1->getType() != builder.getInt64Ty()) e1 = builder.CreateZExtOrTrunc(e1, builder.getInt64Ty());
+                        llvm::Value* outSlot = builder.CreateAlloca(loomType(Type::textType()), nullptr, "substr.out");
+                        auto* fnTy = llvm::FunctionType::get(builder.getVoidTy(),
+                            {builder.getPtrTy(), builder.getPtrTy(), builder.getInt64Ty(), builder.getInt64Ty(), builder.getInt64Ty()}, false);
+                        auto fn = module->getOrInsertFunction("loom_text_substr", fnTy);
+                        builder.CreateCall(fn, {outSlot, dPtr, dLen, s1, e1});
+                        return builder.CreateLoad(loomType(Type::textType()), outSlot, "substr.val");
+                    }
+                    if (e.text == "Starts_With" || e.text == "Ends_With") {
+                        llvm::Value *pPtr = nullptr, *pLen = nullptr;
+                        getTextBufAndLen(*e.arguments[0], pPtr, pLen);
+                        const char* fnName = (e.text == "Starts_With") ? "loom_text_starts_with" : "loom_text_ends_with";
+                        auto* fnTy = llvm::FunctionType::get(builder.getInt32Ty(),
+                            {builder.getPtrTy(), builder.getInt64Ty(), builder.getPtrTy(), builder.getInt64Ty()}, false);
+                        auto fn = module->getOrInsertFunction(fnName, fnTy);
+                        llvm::Value* res = builder.CreateCall(fn, {dPtr, dLen, pPtr, pLen});
+                        return builder.CreateICmpNE(res, builder.getInt32(0), "str.match");
+                    }
+                    if (e.text == "Find") {
+                        llvm::Value *pPtr = nullptr, *pLen = nullptr;
+                        getTextBufAndLen(*e.arguments[0], pPtr, pLen);
+                        auto* fnTy = llvm::FunctionType::get(builder.getInt64Ty(),
+                            {builder.getPtrTy(), builder.getInt64Ty(), builder.getPtrTy(), builder.getInt64Ty()}, false);
+                        auto fn = module->getOrInsertFunction("loom_text_find", fnTy);
+                        return builder.CreateCall(fn, {dPtr, dLen, pPtr, pLen}, "str.find");
+                    }
+                    if (e.text == "Trim") {
+                        llvm::Value* outSlot = builder.CreateAlloca(loomType(Type::textType()), nullptr, "trim.out");
+                        auto* fnTy = llvm::FunctionType::get(builder.getVoidTy(),
+                            {builder.getPtrTy(), builder.getPtrTy(), builder.getInt64Ty()}, false);
+                        auto fn = module->getOrInsertFunction("loom_text_trim", fnTy);
+                        builder.CreateCall(fn, {outSlot, dPtr, dLen});
+                        return builder.CreateLoad(loomType(Type::textType()), outSlot, "trim.val");
+                    }
+                    if (e.text == "Split") {
+                        llvm::Value *delPtr = nullptr, *delLen = nullptr;
+                        getTextBufAndLen(*e.arguments[0], delPtr, delLen);
+                        Type vecTextTy = Type::vectorType(Type::textType());
+                        llvm::Value* outSlot = builder.CreateAlloca(loomType(vecTextTy), nullptr, "split.out");
+                        auto* fnTy = llvm::FunctionType::get(builder.getVoidTy(),
+                            {builder.getPtrTy(), builder.getPtrTy(), builder.getInt64Ty(), builder.getPtrTy(), builder.getInt64Ty()}, false);
+                        auto fn = module->getOrInsertFunction("loom_text_split", fnTy);
+                        builder.CreateCall(fn, {outSlot, dPtr, dLen, delPtr, delLen});
+                        return builder.CreateLoad(loomType(vecTextTy), outSlot, "split.val");
+                    }
+                }
+            }
             if (e.text == "Index" && (e.left || !e.arguments.empty())) {
                 const Expr* collExpr = e.left ? e.left.get() : e.arguments[0].get();
                 Type collType = analyzer.typeOf(*collExpr);
-                if (collType.kind == TypeKind::Text) {
-                    llvm::Value* textSlot = address(*collExpr);
+                if (collType.kind == TypeKind::Text || collType.kind == TypeKind::String) {
+                    llvm::Value *dPtr = nullptr, *dLen = nullptr, *pPtr = nullptr, *pLen = nullptr;
+                    getTextBufAndLen(*collExpr, dPtr, dLen);
                     const Expr* argExpr = e.left ? e.arguments[0].get() : e.arguments[1].get();
-                    llvm::Value* subStr = emit(*argExpr);
-                    auto* idxFnTy = llvm::FunctionType::get(builder.getInt64Ty(), {builder.getPtrTy(), builder.getPtrTy()}, false);
-                    auto idxCallee = module->getOrInsertFunction("loom_text_index", idxFnTy);
-                    return builder.CreateCall(idxCallee, {textSlot, subStr}, "text.idx");
+                    getTextBufAndLen(*argExpr, pPtr, pLen);
+                    auto* idxFnTy = llvm::FunctionType::get(builder.getInt64Ty(),
+                        {builder.getPtrTy(), builder.getInt64Ty(), builder.getPtrTy(), builder.getInt64Ty()}, false);
+                    auto idxCallee = module->getOrInsertFunction("loom_text_find", idxFnTy);
+                    return builder.CreateCall(idxCallee, {dPtr, dLen, pPtr, pLen}, "text.idx");
                 }
                 llvm::Value* dataPtr = nullptr;
                 llvm::Value* lenVal = nullptr;
@@ -2459,7 +2689,10 @@ class Generator {
                     llvm::Value* mapVal = emit(*collExpr);
                     const Expr* argExpr = e.left ? e.arguments[0].get() : e.arguments[1].get();
                     llvm::Value* keyVal = emit(*argExpr);
-                    if (containerType.keyType->kind == TypeKind::String) {
+                    if (containerType.keyType->kind == TypeKind::String || containerType.keyType->kind == TypeKind::Text) {
+                        if (keyVal->getType()->isStructTy()) {
+                            keyVal = builder.CreateExtractValue(keyVal, 0, "text.as.str");
+                        }
                         auto* cFnTy = llvm::FunctionType::get(builder.getInt32Ty(), {builder.getPtrTy(), builder.getPtrTy()}, false);
                         auto cCallee = module->getOrInsertFunction("loom_hmap_contains_str", cFnTy);
                         llvm::Value* callRes = builder.CreateCall(cCallee, {mapVal, keyVal}, "hmap.contains");
@@ -3490,6 +3723,29 @@ class Generator {
                 return builder.CreateLoad(loomType(textType), textSlot, "quic.result");
             }
             const std::string callName = analyzer.resolvedCallName(e);
+            if (const Signature* asyncSig = analyzer.signatureOf(callName); asyncSig && asyncSig->isAsync) {
+                llvm::Function* tramp = getOrCreateTaskTrampoline(callName, *asyncSig);
+                const auto& dl = module->getDataLayout();
+                llvm::Value* argsPtr = llvm::ConstantPointerNull::get(builder.getPtrTy());
+                uint64_t argsSize = 0;
+                if (!asyncSig->parameters.empty()) {
+                    std::vector<llvm::Type*> fieldTypes;
+                    for (const auto& pt : asyncSig->parameters) fieldTypes.push_back(loomType(pt));
+                    auto* argsStructType = llvm::StructType::get(context, fieldTypes);
+                    argsSize = dl.getTypeAllocSize(argsStructType);
+                    argsPtr = builder.CreateAlloca(argsStructType, nullptr, "async.args");
+                    for (unsigned i = 0; i < e.arguments.size(); ++i) {
+                        llvm::Value* argVal = emit(*e.arguments[i]);
+                        auto* fieldPtr = builder.CreateStructGEP(argsStructType, argsPtr, i, "async.arg." + std::to_string(i));
+                        builder.CreateStore(argVal, fieldPtr);
+                    }
+                }
+                uint64_t resSize = 0;
+                if (asyncSig->result && asyncSig->result->kind != TypeKind::NullType) {
+                    resSize = dl.getTypeAllocSize(loomType(*asyncSig->result));
+                }
+                return builder.CreateCall(getLoomTaskSpawn(), {tramp, argsPtr, builder.getInt64(argsSize), builder.getInt64(resSize)}, "future_handle");
+            }
             auto f = functions.find(callName);
             if (f == functions.end()) {
                 auto loc = storage.find(e.text);
@@ -3685,9 +3941,9 @@ class Generator {
                     auto appendCallee = module->getOrInsertFunction("loom_text_append_str", appendFnTy);
                     builder.CreateCall(appendCallee, {textSlot, b});
                 } else if (rType.kind == TypeKind::Character) {
-                    auto* appendFnTy = llvm::FunctionType::get(builder.getVoidTy(), {builder.getPtrTy(), builder.getInt8Ty()}, false);
-                    auto appendCallee = module->getOrInsertFunction("loom_text_append_char", appendFnTy);
-                    builder.CreateCall(appendCallee, {textSlot, builder.CreateIntCast(b, builder.getInt8Ty(), false)});
+                    auto* appendFnTy = llvm::FunctionType::get(builder.getVoidTy(), {builder.getPtrTy(), builder.getInt32Ty()}, false);
+                    auto appendCallee = module->getOrInsertFunction("loom_text_append_char_utf8", appendFnTy);
+                    builder.CreateCall(appendCallee, {textSlot, builder.CreateZExtOrTrunc(b, builder.getInt32Ty())});
                 } else if (rType.kind == TypeKind::Signed) {
                     auto* appendFnTy = llvm::FunctionType::get(builder.getVoidTy(), {builder.getPtrTy(), builder.getInt64Ty()}, false);
                     auto appendCallee = module->getOrInsertFunction("loom_text_append_i64", appendFnTy);
@@ -3852,13 +4108,22 @@ class Generator {
         if (op == "lsl" || op == "lsr") {
             unsigned bits = a->getType()->getIntegerBitWidth();
             llvm::Value* origB = b;
-            if (origB->getType()->getIntegerBitWidth() < 64)
-                origB = builder.CreateSExt(origB, builder.getInt64Ty());
-            else if (origB->getType()->getIntegerBitWidth() > 64)
-                origB = builder.CreateTrunc(origB, builder.getInt64Ty());
-            llvm::Value* tooSmall = builder.CreateICmpSLT(origB, builder.getInt64(0), "shift.neg");
-            llvm::Value* tooBig = builder.CreateICmpSGE(origB, builder.getInt64(bits), "shift.overflow");
-            llvm::Value* badShift = builder.CreateOr(tooSmall, tooBig, "shift.bad");
+            unsigned shiftW = origB->getType()->getIntegerBitWidth();
+            Type rightT = analyzer.typeOf(*e.right);
+            llvm::Value* badShift = nullptr;
+            if (rightT.kind == TypeKind::Unsigned) {
+                if (shiftW < 16 && bits > (1u << shiftW)) {
+                    badShift = builder.getFalse();
+                } else {
+                    badShift = builder.CreateICmpUGE(origB, llvm::ConstantInt::get(origB->getType(), bits), "shift.overflow");
+                }
+            } else {
+                llvm::Value* tooSmall = builder.CreateICmpSLT(origB, llvm::ConstantInt::get(origB->getType(), 0), "shift.neg");
+                llvm::Value* tooBig = (shiftW < 16 && bits > (1u << shiftW))
+                    ? builder.getFalse()
+                    : builder.CreateICmpSGE(origB, llvm::ConstantInt::get(origB->getType(), bits), "shift.overflow");
+                badShift = builder.CreateOr(tooSmall, tooBig, "shift.bad");
+            }
             auto* failBlock = llvm::BasicBlock::Create(context, "shift.fail", current);
             auto* okBlock = llvm::BasicBlock::Create(context, "shift.ok", current);
             builder.CreateCondBr(badShift, failBlock, okBlock);
@@ -3879,23 +4144,32 @@ class Generator {
         if (op == "or")
             return builder.CreateOr(a, b, "or");
         if (op == "==" || op == "!=") {
-            if (t.kind == TypeKind::Text) {
-                auto* aSlot = builder.CreateAlloca(loomType(t), nullptr, "text.a.slot");
-                builder.CreateStore(a, aSlot);
-                auto* bSlot = builder.CreateAlloca(loomType(t), nullptr, "text.b.slot");
-                builder.CreateStore(b, bSlot);
-                auto* eqFnTy = llvm::FunctionType::get(builder.getInt32Ty(), {builder.getPtrTy(), builder.getPtrTy()}, false);
-                auto eqCallee = module->getOrInsertFunction("loom_text_equals", eqFnTy);
-                llvm::Value* res = builder.CreateCall(eqCallee, {aSlot, bSlot});
+            Type rt = analyzer.typeOf(*e.right);
+            if ((t.kind == TypeKind::Text || t.kind == TypeKind::String) &&
+                (rt.kind == TypeKind::Text || rt.kind == TypeKind::String)) {
+                auto extractBuf = [&](llvm::Value* v, Type vt, llvm::Value*& ptrOut, llvm::Value*& lenOut) {
+                    if (vt.kind == TypeKind::Text) {
+                        ptrOut = builder.CreateExtractValue(v, 0);
+                        lenOut = builder.CreateExtractValue(v, 1);
+                    } else {
+                        ptrOut = v;
+                        auto* strlenTy = llvm::FunctionType::get(builder.getInt64Ty(), {builder.getPtrTy()}, false);
+                        auto strlenCallee = module->getOrInsertFunction("strlen", strlenTy);
+                        auto* isNull = builder.CreateICmpEQ(ptrOut, llvm::ConstantPointerNull::get(builder.getPtrTy()));
+                        auto* safePtr = builder.CreateSelect(isNull, getStringLiteral(""), ptrOut);
+                        lenOut = builder.CreateCall(strlenCallee, {safePtr});
+                        ptrOut = safePtr;
+                    }
+                };
+                llvm::Value *ap = nullptr, *al = nullptr, *bp = nullptr, *bl = nullptr;
+                extractBuf(a, t, ap, al);
+                extractBuf(b, rt, bp, bl);
+                auto* eqFnTy = llvm::FunctionType::get(builder.getInt32Ty(),
+                    {builder.getPtrTy(), builder.getInt64Ty(), builder.getPtrTy(), builder.getInt64Ty()}, false);
+                auto eqCallee = module->getOrInsertFunction("loom_text_eq", eqFnTy);
+                llvm::Value* res = builder.CreateCall(eqCallee, {ap, al, bp, bl});
                 llvm::Value* isEq = builder.CreateICmpNE(res, builder.getInt32(0), "text.eq");
                 return op == "==" ? isEq : builder.CreateNot(isEq, "text.ne");
-            }
-            if (t.kind == TypeKind::String) {
-                auto* eqFnTy = llvm::FunctionType::get(builder.getInt32Ty(), {builder.getPtrTy(), builder.getPtrTy()}, false);
-                auto eqCallee = module->getOrInsertFunction("loom_string_equals", eqFnTy);
-                llvm::Value* res = builder.CreateCall(eqCallee, {a, b}, "str.eq.res");
-                llvm::Value* isEq = builder.CreateICmpNE(res, builder.getInt32(0), "str.eq");
-                return op == "==" ? isEq : builder.CreateNot(isEq, "str.ne");
             }
             if (op == "==")
                 return builder.CreateICmpEQ(a, b, "eq");
@@ -4788,13 +5062,13 @@ class Generator {
             (void)emit(*s.expr);
         } else if (s.kind == Stmt::Kind::Write) {
             if (!s.writeArgs.empty()) {
-                bool isPrintLine = (s.name == "Print_Line" || s.name == "Write_Line");
+                bool isPrintLine = (s.name == "Print" || s.name == "Print_Line" || s.name == "Write_Line");
                 for (std::size_t i = 0; i < s.writeArgs.size(); ++i) {
                     bool withNewline = isPrintLine && (i + 1 == s.writeArgs.size());
                     printValue(emit(*s.writeArgs[i]), analyzer.typeOf(*s.writeArgs[i]), withNewline);
                 }
             } else {
-                bool isPrintLine = (s.name == "Print_Line" || s.name == "Write_Line");
+                bool isPrintLine = (s.name == "Print" || s.name == "Print_Line" || s.name == "Write_Line");
                 printValue(emit(*s.expr), analyzer.typeOf(*s.expr), /*withNewline=*/isPrintLine);
             }
         } else if (s.kind == Stmt::Kind::Assign) {
@@ -4867,6 +5141,7 @@ class Generator {
             setDebugLoc(s.line, 1);
             switch (s.kind) {
                 case Stmt::Kind::Assign: {
+                    if (s.member.empty() && currentGhostLocals.count(s.name)) break;
                     llvm::Value* val = emit(*s.expr);
                     if (s.name == "_") break; // explicit discard — value already computed, just drop it
                     if (s.member.empty()) {
@@ -4940,7 +5215,13 @@ class Generator {
                 }
                 case Stmt::Kind::Call: {
                     llvm::Value* callVal = emit(*s.expr);
-                    if (activeEnsures.empty()) {
+                    Type callType = analyzer.typeOf(*s.expr);
+                    if (activeTryFallbackBB && callType.errorType && callVal && callVal->getType()->isStructTy()) {
+                        llvm::Value* isErr = builder.CreateExtractValue(callVal, {0}, "call.is_err");
+                        auto* okBB = llvm::BasicBlock::Create(context, "try.stmt.ok", current);
+                        builder.CreateCondBr(isErr, activeTryFallbackBB, okBB);
+                        builder.SetInsertPoint(okBB);
+                    } else if (activeEnsures.empty()) {
                         if (auto* callInst = llvm::dyn_cast_or_null<llvm::CallInst>(callVal)) {
                             callInst->setTailCall();
                         }
@@ -4962,7 +5243,7 @@ class Generator {
                             }
                             break;
                         }
-                        bool isPrintLine = (s.name == "Print_Line" || s.name == "Write_Line");
+                        bool isPrintLine = (s.name == "Print" || s.name == "Print_Line" || s.name == "Write_Line");
                         for (std::size_t i = 0; i < s.writeArgs.size(); ++i) {
                             bool withNewline = isPrintLine && (i + 1 == s.writeArgs.size());
                             printValue(emit(*s.writeArgs[i]), analyzer.typeOf(*s.writeArgs[i]), withNewline, s.writeArgs[i]->formatSpec);
@@ -4976,7 +5257,7 @@ class Generator {
                             builder.CreateCall(writeNlFn, {fhVal});
                             break;
                         }
-                        bool isPrintLine = (s.name == "Print_Line" || s.name == "Write_Line");
+                        bool isPrintLine = (s.name == "Print" || s.name == "Print_Line" || s.name == "Write_Line");
                         printValue(emit(*s.expr), exprType, /*withNewline=*/isPrintLine, s.expr->formatSpec);
                     }
                     break;
@@ -5020,14 +5301,14 @@ class Generator {
                             builder.CreateRet(retVal);
                         } else if (exprType == *currentFn->errorResult) {
                             llvm::Value* unionRet = llvm::UndefValue::get(current->getReturnType());
-                            unionRet = builder.CreateInsertValue(unionRet, retVal, 0);
+                            unionRet = builder.CreateInsertValue(unionRet, builder.getInt1(true), 0);
+                            unionRet = builder.CreateInsertValue(unionRet, retVal, 1);
                             builder.CreateRet(unionRet);
                         } else {
                             llvm::Value* unionRet = llvm::UndefValue::get(current->getReturnType());
-                            llvm::Value* zeroErr = llvm::ConstantInt::get(loomType(*currentFn->errorResult), 0);
-                            unionRet = builder.CreateInsertValue(unionRet, zeroErr, 0);
+                            unionRet = builder.CreateInsertValue(unionRet, builder.getInt1(false), 0);
                             if (currentFn->result) {
-                                unionRet = builder.CreateInsertValue(unionRet, retVal, 1);
+                                unionRet = builder.CreateInsertValue(unionRet, retVal, 2);
                             }
                             builder.CreateRet(unionRet);
                         }
@@ -5349,7 +5630,7 @@ class Generator {
                             } else if (collType.kind == TypeKind::Vector) {
                                 auto* getFnTy = llvm::FunctionType::get(builder.getPtrTy(), {builder.getPtrTy(), builder.getInt64Ty()}, false);
                                 auto getCallee = module->getOrInsertFunction("loom_vec_get", getFnTy);
-                                llvm::Value* elemPtr = builder.CreateCall(getCallee, {baseAddr, curI});
+                                llvm::Value* elemPtr = builder.CreateCall(getCallee, {baseAddr, i0});
                                 elemVal = builder.CreateLoad(loomType(elemType), elemPtr);
                             } else if (collType.kind == TypeKind::Text) {
                                 auto* dataPtrField = builder.CreateStructGEP(loomType(collType), baseAddr, 0);
@@ -5618,13 +5899,99 @@ class Generator {
                     }
                     break;
                 }
+                case Stmt::Kind::Prove:
+                case Stmt::Kind::Trust:
+                case Stmt::Kind::Keep:
+                case Stmt::Kind::StepDown:
+                case Stmt::Kind::Nothing:
+                    break;
+                case Stmt::Kind::TryFallback: {
+                    auto* fbBB = llvm::BasicBlock::Create(context, "try.fallback", current);
+                    auto* contBB = llvm::BasicBlock::Create(context, "try.cont", current);
+                    auto* prevFB = activeTryFallbackBB;
+                    bool savedReachable = reachable;
+                    activeTryFallbackBB = fbBB;
+                    emitStatements(s.body);
+                    activeTryFallbackBB = prevFB;
+                    bool tryFalls = reachable && !terminated();
+                    if (tryFalls) {
+                        builder.CreateBr(contBB);
+                    }
+                    if (fbBB->use_empty()) {
+                        fbBB->eraseFromParent();
+                    } else {
+                        builder.SetInsertPoint(fbBB);
+                        reachable = savedReachable;
+                        if (!s.elseBody.empty()) {
+                            emitStatements(s.elseBody);
+                        }
+                        bool fbFalls = reachable && !terminated();
+                        if (fbFalls) {
+                            builder.CreateBr(contBB);
+                        }
+                    }
+                    if (contBB->use_empty()) {
+                        contBB->eraseFromParent();
+                        reachable = false;
+                    } else {
+                        builder.SetInsertPoint(contBB);
+                        reachable = true;
+                    }
+                    break;
+                }
+                case Stmt::Kind::Zeroize: {
+                    if (s.expr && s.expr->kind == Expr::Kind::Variable && storage.count(s.expr->text)) {
+                        llvm::Value* slot = storage.at(s.expr->text);
+                        Type vt = types.count(s.expr->text) ? types.at(s.expr->text) : analyzer.typeOf(*s.expr);
+                        llvm::Type* lt = loomType(vt);
+                        const auto& layout = module->getDataLayout();
+                        uint64_t bytes = layout.getTypeAllocSize(lt).getFixedValue();
+                        builder.CreateMemSet(slot, builder.getInt8(0), builder.getInt64(bytes),
+                                             layout.getABITypeAlign(lt), /*isVolatile=*/true);
+                    }
+                    break;
+                }
                 case Stmt::Kind::UnsafeBlock: {
                     emitStatements(s.body);
                     break;
                 }
                 case Stmt::Kind::AsmBlock: {
-                    auto* asmFn = llvm::InlineAsm::get(llvm::FunctionType::get(builder.getVoidTy(), false), s.asmTemplate, "", true);
-                    builder.CreateCall(asmFn, {});
+                    if (s.asmVars.empty()) {
+                        auto* asmFn = llvm::InlineAsm::get(llvm::FunctionType::get(builder.getVoidTy(), false), s.asmTemplate, "~{memory}", true);
+                        builder.CreateCall(asmFn, {});
+                    } else {
+                        std::vector<llvm::Type*> varLlvmTypes;
+                        std::vector<llvm::Value*> inVals;
+                        std::string cons;
+                        for (std::size_t i = 0; i < s.asmVars.size(); ++i) {
+                            const std::string& vn = s.asmVars[i];
+                            llvm::Value* slot = storage.at(vn);
+                            llvm::Type* vt = llvm::isa<llvm::AllocaInst>(slot)
+                                ? llvm::cast<llvm::AllocaInst>(slot)->getAllocatedType()
+                                : static_cast<llvm::Type*>(builder.getInt64Ty());
+                            varLlvmTypes.push_back(vt);
+                            inVals.push_back(builder.CreateLoad(vt, slot, vn + ".lasm.in"));
+                            if (!cons.empty()) cons += ",";
+                            cons += "=r";
+                        }
+                        for (std::size_t i = 0; i < s.asmVars.size(); ++i) {
+                            cons += "," + std::to_string(i);
+                        }
+                        cons += ",~{memory}";
+                        llvm::Type* retTy = (varLlvmTypes.size() == 1)
+                            ? varLlvmTypes[0]
+                            : static_cast<llvm::Type*>(llvm::StructType::get(context, varLlvmTypes));
+                        auto* asmFn = llvm::InlineAsm::get(llvm::FunctionType::get(retTy, varLlvmTypes, false), s.asmTemplate, cons, true);
+                        llvm::Value* res = builder.CreateCall(asmFn, inVals);
+                        if (varLlvmTypes.size() == 1) {
+                            builder.CreateStore(res, storage.at(s.asmVars[0]));
+                        } else {
+                            for (std::size_t i = 0; i < s.asmVars.size(); ++i) {
+                                llvm::Value* ev = builder.CreateExtractValue(res, {static_cast<unsigned>(i)});
+                                builder.CreateStore(ev, storage.at(s.asmVars[i]));
+                            }
+                        }
+                    }
                     break;
                 }
             }
@@ -5725,9 +6092,16 @@ class Generator {
     }
 
   public:
-    Generator(const std::string& moduleName, const Analyzer& a, bool release = false, OptReport* rep = nullptr, bool bm = false, std::shared_ptr<TargetProfile> tp = nullptr, bool emitDbg = false)
+    Generator(const std::string& moduleName, const Analyzer& a, bool release = false, OptReport* rep = nullptr, bool bm = false, std::shared_ptr<TargetProfile> tp = nullptr, bool emitDbg = false, const std::string& sanitizeFlags = "")
         : module(std::make_unique<llvm::Module>(moduleName, context)), sourcePath(moduleName), analyzer(a),
           releaseMode(release), targetProfile(tp ? tp : createTargetProfile(bm)), baremetal(tp ? !tp->supportsHeap() : bm), optReport(rep), emitDebug(emitDbg) {
+        if (!sanitizeFlags.empty()) {
+            sanitizeAddress = (sanitizeFlags.find("address") != std::string::npos || sanitizeFlags.find("leak") != std::string::npos);
+            sanitizeStack = (sanitizeFlags.find("stack") != std::string::npos);
+            sanitizeBounds = (sanitizeFlags.find("bounds") != std::string::npos);
+            sanitizeOverflow = (sanitizeFlags.find("overflow") != std::string::npos);
+            if (sanitizeBounds || sanitizeOverflow) releaseMode = false;
+        }
         if (emitDebug) {
             dibuilder = std::make_unique<llvm::DIBuilder>(*module);
             std::filesystem::path p(moduleName);
@@ -5818,6 +6192,7 @@ class Generator {
         // All signatures are declared first, so LLVM symbols remain stable and future calls can be added safely.
         functions.clear();
         for (const auto& f : fs) {
+            if (f.isGhost) continue;
             std::vector<llvm::Type*> args;
             for (const auto& p : f.params) {
                 if (p.isMut || p.isRef)
@@ -5828,6 +6203,7 @@ class Generator {
             llvm::Type* retTy = llvm::Type::getVoidTy(context);
             if (f.errorResult) {
                 std::vector<llvm::Type*> unionFields;
+                unionFields.push_back(builder.getInt1Ty());
                 unionFields.push_back(loomType(*f.errorResult));
                 if (f.result) {
                     Type valTy = *f.result;
@@ -5871,9 +6247,13 @@ class Generator {
             vtableGlobals[record.name] = vtbl;
         }
         for (const auto& f : fs) {
-            if (f.isExtern) continue;
+            if (f.isExtern || f.isGhost) continue;
+            currentGhostLocals.clear();
             current = functions.at(analyzer.functionLLVMName(f));
             currentFn = &f;
+            if (sanitizeAddress) {
+                current->addFnAttr(llvm::Attribute::SanitizeAddress);
+            }
             if (emitDebug && dibuilder && diFile) {
                 llvm::DISubroutineType* diSubroutine = dibuilder->createSubroutineType(dibuilder->getOrCreateTypeArray({}));
                 llvm::DISubprogram* diSubprogram = dibuilder->createFunction(
@@ -5895,6 +6275,11 @@ class Generator {
             }
             auto* entry = llvm::BasicBlock::Create(context, "entry", current);
             builder.SetInsertPoint(entry);
+            llvm::AllocaInst* stackCanarySlot = nullptr;
+            if (sanitizeStack && !f.isInterrupt && !f.isPeriodic) {
+                stackCanarySlot = builder.CreateAlloca(builder.getInt32Ty(), nullptr, "__loom_stack_canary");
+                builder.CreateStore(builder.getInt32(0x5A5AA5A5U), stackCanarySlot);
+            }
             reachable = true;
             storage.clear();
             types.clear();
@@ -5912,10 +6297,21 @@ class Generator {
                     auto* slot = builder.CreateAlloca(loomType(p.type), nullptr, p.name + ".addr");
                     builder.CreateStore(&arg, slot);
                     storage.emplace(p.name, slot);
+                    if (emitDebug && dibuilder && !diScopes.empty() && diFile) {
+                        auto* diTy = toDIType(p.type);
+                        auto* diVar = dibuilder->createParameterVariable(
+                            diScopes.back(), p.name, static_cast<unsigned>(index), diFile,
+                            f.line > 0 ? f.line : 1, diTy, true);
+                        dibuilder->insertDeclare(
+                            slot, diVar, dibuilder->createExpression(),
+                            llvm::DILocation::get(context, f.line > 0 ? f.line : 1, 1, diScopes.back()),
+                            builder.GetInsertBlock());
+                    }
                 }
             }
             currentFunctionDrops.clear();
             for (const auto& d : f.locals) {
+                if (d.isGhost) continue;
                 if (d.type.kind == TypeKind::Vector || d.type.kind == TypeKind::Text ||
                     d.type.kind == TypeKind::HMap || d.type.kind == TypeKind::FileHandle) {
                     currentFunctionDrops.push_back({d.name, d.type});
@@ -5927,6 +6323,10 @@ class Generator {
                 }
             }
             for (const auto& d : f.locals) {
+                if (d.isGhost) {
+                    currentGhostLocals.insert(d.name);
+                    continue;
+                }
                 types.emplace(d.name, d.type);
                 if (d.type.kind == TypeKind::Array) currentLocalArrays.insert(d.name);
                 auto* slot = builder.CreateAlloca(loomType(d.type), nullptr, d.name + ".addr");
@@ -5944,6 +6344,16 @@ class Generator {
                     builder.CreateStore(llvm::Constant::getNullValue(localType), slot);
                 }
                 storage.emplace(d.name, slot);
+                if (emitDebug && dibuilder && !diScopes.empty() && diFile) {
+                    auto* diTy = toDIType(d.type);
+                    unsigned declLine = d.line > 0 ? static_cast<unsigned>(d.line) : static_cast<unsigned>(f.line > 0 ? f.line : 1);
+                    auto* diVar = dibuilder->createAutoVariable(
+                        diScopes.back(), d.name, diFile, declLine, diTy, true);
+                    dibuilder->insertDeclare(
+                        slot, diVar, dibuilder->createExpression(),
+                        llvm::DILocation::get(context, declLine, 1, diScopes.back()),
+                        builder.GetInsertBlock());
+                }
                 if (d.type.kind == TypeKind::Record && analyzer.isTaggedRecord(d.type.name) && vtableGlobals.count(d.type.name)) {
                     auto* vptrSlot = builder.CreateStructGEP(localType, slot, 0, d.name + ".vptr");
                     builder.CreateStore(vtableGlobals.at(d.type.name), vptrSlot);
@@ -5975,8 +6385,32 @@ class Generator {
                     builder.CreateStore(mapPtr, slot);
                 }
             }
-            for (const auto& d : f.locals)
-                if (d.initializer) builder.CreateStore(emit(*d.initializer), storage.at(d.name));
+            for (const auto& d : f.locals) {
+                if (d.isGhost) continue;
+                if (d.initializer) {
+                    if (d.type.kind == TypeKind::Array && d.initializer->kind == Expr::Kind::ArrayLiteral && d.type.pointeeType) {
+                        llvm::Type* arrTy = loomType(d.type);
+                        llvm::Type* elemTy = loomType(*d.type.pointeeType);
+                        llvm::Value* slot = storage.at(d.name);
+                        for (std::size_t i = 0; i < d.initializer->arguments.size() && i < d.type.arraySize; ++i) {
+                            llvm::Value* ev = emit(*d.initializer->arguments[i]);
+                            if (ev->getType() != elemTy) {
+                                if (ev->getType()->isIntegerTy() && elemTy->isIntegerTy()) {
+                                    ev = (d.type.pointeeType->kind == TypeKind::Unsigned)
+                                        ? builder.CreateZExtOrTrunc(ev, elemTy)
+                                        : builder.CreateSExtOrTrunc(ev, elemTy);
+                                } else if (ev->getType()->isFloatingPointTy() && elemTy->isFloatingPointTy()) {
+                                    ev = builder.CreateFPCast(ev, elemTy);
+                                }
+                            }
+                            llvm::Value* ep = builder.CreateInBoundsGEP(arrTy, slot, {builder.getInt64(0), builder.getInt64(i)}, "arr.init.ptr");
+                            builder.CreateStore(ev, ep);
+                        }
+                    } else {
+                        builder.CreateStore(emit(*d.initializer), storage.at(d.name));
+                    }
+                }
+            }
             if (f.isPeriodic) {
                 auto* loopBB = llvm::BasicBlock::Create(context, "periodic.loop", current);
                 builder.CreateBr(loopBB);
@@ -6004,12 +6438,76 @@ class Generator {
                 for (auto it = activeEnsures.rbegin(); it != activeEnsures.rend(); ++it)
                     emitEnsureStmt(**it);
                 emitScopeDrops();
-                builder.CreateRetVoid();
+                if (f.errorResult) {
+                    llvm::Value* retStruct = llvm::UndefValue::get(current->getReturnType());
+                    retStruct = builder.CreateInsertValue(retStruct, builder.getInt1(false), {0});
+                    builder.CreateRet(retStruct);
+                } else {
+                    builder.CreateRetVoid();
+                }
             }
             if (emitDebug && dibuilder && !diScopes.empty()) {
                 diScopes.pop_back();
             }
             builder.SetCurrentDebugLocation(llvm::DebugLoc());
+            if (stackCanarySlot) {
+                std::vector<llvm::ReturnInst*> rets;
+                for (auto& bb : *current) {
+                    if (auto* ri = llvm::dyn_cast<llvm::ReturnInst>(bb.getTerminator())) {
+                        rets.push_back(ri);
+                    }
+                }
+                if (!rets.empty()) {
+                    auto* failBB = llvm::BasicBlock::Create(context, "canary.fail", current);
+                    llvm::IRBuilder<> fb(failBB);
+                    if (baremetal) {
+                        auto panicFn = module->getOrInsertFunction("loom_panic",
+                            llvm::FunctionType::get(builder.getVoidTy(), {}, false));
+                        fb.CreateCall(panicFn, {});
+                    } else {
+                        auto trapFn = llvm::Intrinsic::getOrInsertDeclaration(module.get(), llvm::Intrinsic::trap);
+                        fb.CreateCall(trapFn, {});
+                    }
+                    fb.CreateUnreachable();
+                    for (auto* ri : rets) {
+                        auto* origBB = ri->getParent();
+                        auto* okBB = llvm::BasicBlock::Create(context, "canary.ok", current);
+                        ri->removeFromParent();
+                        ri->insertInto(okBB, okBB->end());
+                        llvm::IRBuilder<> cb(origBB);
+                        auto* loaded = cb.CreateLoad(builder.getInt32Ty(), stackCanarySlot, true, "canary.val");
+                        auto* ok = cb.CreateICmpEQ(loaded, cb.getInt32(0x5A5AA5A5U), "canary.cmp");
+                        cb.CreateCondBr(ok, okBB, failBB);
+                    }
+                }
+            }
+            {
+                std::unordered_set<const llvm::Value*> volatilePtrs;
+                for (const auto& p : f.params) {
+                    if (p.type.isVolatile && storage.count(p.name)) volatilePtrs.insert(storage.at(p.name));
+                }
+                for (const auto& l : f.locals) {
+                    if (l.type.isVolatile && storage.count(l.name)) volatilePtrs.insert(storage.at(l.name));
+                }
+                for (const auto& g : globals) {
+                    if (g.type.isVolatile && storage.count(g.name)) volatilePtrs.insert(storage.at(g.name));
+                }
+                if (f.isVolatile || !volatilePtrs.empty()) {
+                    for (auto& bb : *current) {
+                        for (auto& inst : bb) {
+                            if (auto* ld = llvm::dyn_cast<llvm::LoadInst>(&inst)) {
+                                if (f.isVolatile || volatilePtrs.count(ld->getPointerOperand()->stripPointerCastsAndAliases())) {
+                                    ld->setVolatile(true);
+                                }
+                            } else if (auto* st = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
+                                if (f.isVolatile || volatilePtrs.count(st->getPointerOperand()->stripPointerCastsAndAliases())) {
+                                    st->setVolatile(true);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (llvm::verifyFunction(*current, &llvm::errs()))
                 throw Error("LLVM function verification failed for '" + f.name + "'");
         }
@@ -6049,6 +6547,11 @@ class Generator {
                 if (s.kind == Stmt::Kind::Loop || s.kind == Stmt::Kind::ForIn) {
                     if (s.loopMaxIterations) {
                         fnLoopStats[fnKey].second += *s.loopMaxIterations;
+                    } else if (s.kind == Stmt::Kind::ForIn && s.isRange && s.expr && s.expr->kind == Expr::Kind::Integer &&
+                               s.rangeEnd && s.rangeEnd->kind == Expr::Kind::Integer) {
+                        uint64_t st = s.expr->magnitude;
+                        uint64_t en = s.rangeEnd->magnitude;
+                        fnLoopStats[fnKey].second += (en >= st ? (en - st + 1) : 1);
                     } else if (!s.until && !s.whileLoop && s.kind == Stmt::Kind::Loop) {
                         fnLoopStats[fnKey].first = true; // infinite/unbounded Loop
                     } else {
@@ -6062,7 +6565,7 @@ class Generator {
         };
         for (const auto& f : fs) {
             if (f.isExtern) continue;
-            scanStmts(f.body, f.name);
+            scanStmts(f.body, analyzer.functionLLVMName(f));
         }
 
         for (const auto& fn : *module) {
@@ -6495,13 +6998,32 @@ extern "C" {
     void LLVMInitializeX86AsmPrinter();
     void LLVMInitializeX86AsmParser();
 #endif
+#if !defined(LOOM_TOOLCHAIN_RP2040_ONLY) && !defined(LOOM_TOOLCHAIN_ESP32_ONLY)
+    void LLVMInitializeAVRTargetInfo();
+    void LLVMInitializeAVRTarget();
+    void LLVMInitializeAVRTargetMC();
+    void LLVMInitializeAVRAsmPrinter();
+    void LLVMInitializeAVRAsmParser();
+#endif
+#ifdef LOOM_TOOLCHAIN_ESP32_ONLY
+    void LLVMInitializeXtensaTargetInfo();
+    void LLVMInitializeXtensaTarget();
+    void LLVMInitializeXtensaTargetMC();
+    void LLVMInitializeXtensaAsmPrinter();
+    void LLVMInitializeXtensaAsmParser();
+    void LLVMInitializeRISCVTargetInfo();
+    void LLVMInitializeRISCVTarget();
+    void LLVMInitializeRISCVTargetMC();
+    void LLVMInitializeRISCVAsmPrinter();
+    void LLVMInitializeRISCVAsmParser();
+#endif
 }
 
 inline void initializeLoomTargets() {
     static bool initialized = false;
     if (initialized) return;
     initialized = true;
-#ifndef LOOM_TOOLCHAIN_RP2040_ONLY
+#if !defined(LOOM_TOOLCHAIN_RP2040_ONLY) && !defined(LOOM_TOOLCHAIN_ESP32_ONLY)
     (void)llvm::InitializeNativeTarget();
     (void)llvm::InitializeNativeTargetAsmPrinter();
     (void)llvm::InitializeNativeTargetAsmParser();
@@ -6511,17 +7033,43 @@ inline void initializeLoomTargets() {
     LLVMInitializeAArch64AsmPrinter();
     LLVMInitializeAArch64AsmParser();
 #endif
+#ifndef LOOM_TOOLCHAIN_ESP32_ONLY
     LLVMInitializeARMTargetInfo();
     LLVMInitializeARMTarget();
     LLVMInitializeARMTargetMC();
     LLVMInitializeARMAsmPrinter();
     LLVMInitializeARMAsmParser();
-#ifndef LOOM_TOOLCHAIN_RP2040_ONLY
+#endif
+#if !defined(LOOM_TOOLCHAIN_RP2040_ONLY) && !defined(LOOM_TOOLCHAIN_ESP32_ONLY)
     LLVMInitializeX86TargetInfo();
     LLVMInitializeX86Target();
     LLVMInitializeX86TargetMC();
     LLVMInitializeX86AsmPrinter();
     LLVMInitializeX86AsmParser();
+    LLVMInitializeAVRTargetInfo();
+    LLVMInitializeAVRTarget();
+    LLVMInitializeAVRTargetMC();
+    LLVMInitializeAVRAsmPrinter();
+    LLVMInitializeAVRAsmParser();
+#endif
+#if !defined(LOOM_TOOLCHAIN_RP2040_ONLY) && !defined(LOOM_TOOLCHAIN_ESP32_ONLY)
+    void LLVMInitializeAVRTargetInfo();
+    void LLVMInitializeAVRTarget();
+    void LLVMInitializeAVRTargetMC();
+    void LLVMInitializeAVRAsmPrinter();
+    void LLVMInitializeAVRAsmParser();
+#endif
+#ifdef LOOM_TOOLCHAIN_ESP32_ONLY
+    LLVMInitializeXtensaTargetInfo();
+    LLVMInitializeXtensaTarget();
+    LLVMInitializeXtensaTargetMC();
+    LLVMInitializeXtensaAsmPrinter();
+    LLVMInitializeXtensaAsmParser();
+    LLVMInitializeRISCVTargetInfo();
+    LLVMInitializeRISCVTarget();
+    LLVMInitializeRISCVTargetMC();
+    LLVMInitializeRISCVAsmPrinter();
+    LLVMInitializeRISCVAsmParser();
 #endif
 }
 
@@ -6659,8 +7207,14 @@ std::vector<std::filesystem::path> getSdkIncludeDirs(const char* argv0, const st
     };
 
     for (const auto& root : sdkRoots) {
+        addDir(root / "targets" / "stm32f411" / "bsp");
+        addDir(root / "targets" / "stm32f411");
         addDir(root / "targets" / "rp2040" / "bsp");
         addDir(root / "targets" / "rp2040");
+        addDir(root / "targets" / "esp32" / "bsp");
+        addDir(root / "targets" / "esp32");
+        addDir(root / "targets" / "avr" / "bsp");
+        addDir(root / "targets" / "avr");
         addDir(root / "std");
         addDir(root);
         std::error_code ec;

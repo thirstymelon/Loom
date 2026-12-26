@@ -2,7 +2,6 @@ Module Http2
 Import Net
 Import Tls
 Import Hpack
-use Hpack
 Import Http
 
 Record Frame
@@ -17,7 +16,7 @@ Record Http2_Connection
     Tls_Conn : Connection
     Next_Stream_Id : Unsigned_32
     Peer_Window : Signed_32
-    Hpack_Ctx : Context
+    Hpack_Ctx : Hpack.Context
     Is_Connected : Boolean
 End Http2_Connection
 
@@ -146,7 +145,7 @@ Declares
     Read_Len : Signed_64
 Implements
     Remaining = Needed
-    Loop while (Remaining > 0)
+    Loop While (Remaining > 0)
         Chunk = Tls.Receive(Tls_Conn, Remaining)
         Read_Len = Chunk.Length as Signed_64
         If Read_Len <= 0
@@ -312,7 +311,7 @@ Implements
     Resp.Headers = Empty_Text()
     Resp.Body = Empty_Text()
 
-    If Not Conn.Is_Connected
+    If not Conn.Is_Connected
         Give Resp
     End If
 
@@ -352,7 +351,7 @@ Implements
     End If
 
     # Read response frames loop
-    Loop while (Not Stream_Done)
+    Loop While (not Stream_Done)
         F = Read_Frame(Conn)
         If F.Type_Id == 4 # SETTINGS
             If (F.Flags % 2) == 0 # Not ACK
@@ -362,15 +361,15 @@ Implements
             If (F.Flags % 2) == 0 # Not ACK
                 Send_Res = Send_Frame(Conn, 6 as Unsigned_8, 1 as Unsigned_8, 0 as Unsigned_32, F.Payload)
             End If
-        Else If F.Type_Id == 1 And F.Stream_Id == Stream_Id # HEADERS
+        Else If F.Type_Id == 1 and F.Stream_Id == Stream_Id # HEADERS
             Decoded_Headers = Hpack.Decode_Headers(Conn.Hpack_Ctx, F.Payload)
             Resp.Headers += Decoded_Headers
 
             # Extract :status from headers
             # Find ":status: "
             I = 1
-            Loop while (I + 8 <= Decoded_Headers.Length)
-                If (Decoded_Headers[I] as Unsigned_32) == 58 And (Decoded_Headers[I+1] as Unsigned_32) == 115 And (Decoded_Headers[I+2] as Unsigned_32) == 116 And (Decoded_Headers[I+3] as Unsigned_32) == 97 And (Decoded_Headers[I+4] as Unsigned_32) == 116 And (Decoded_Headers[I+5] as Unsigned_32) == 117 And (Decoded_Headers[I+6] as Unsigned_32) == 115 And (Decoded_Headers[I+7] as Unsigned_32) == 58
+            Loop While (I + 8 <= Decoded_Headers.Length)
+                If (Decoded_Headers[I] as Unsigned_32) == 58 and (Decoded_Headers[I+1] as Unsigned_32) == 115 and (Decoded_Headers[I+2] as Unsigned_32) == 116 and (Decoded_Headers[I+3] as Unsigned_32) == 97 and (Decoded_Headers[I+4] as Unsigned_32) == 116 and (Decoded_Headers[I+5] as Unsigned_32) == 117 and (Decoded_Headers[I+6] as Unsigned_32) == 115 and (Decoded_Headers[I+7] as Unsigned_32) == 58
                     # Parse 3 digits of status code
                     Status_Digit = ((Decoded_Headers[I+9] as Signed_32) - 48) * 100 + ((Decoded_Headers[I+10] as Signed_32) - 48) * 10 + ((Decoded_Headers[I+11] as Signed_32) - 48)
                     Resp.Status = Status_Digit
@@ -382,7 +381,7 @@ Implements
             If (F.Flags % 2) == 1 # END_STREAM
                 Stream_Done = True
             End If
-        Else If F.Type_Id == 0 And F.Stream_Id == Stream_Id # DATA
+        Else If F.Type_Id == 0 and F.Stream_Id == Stream_Id # DATA
             Resp.Body += F.Payload
             # Send WINDOW_UPDATE to keep peer stream flowing
             Send_Res = Send_Window_Update(Conn, 0 as Unsigned_32, F.Payload.Length as Unsigned_32)
@@ -393,7 +392,7 @@ Implements
             End If
         Else If F.Type_Id == 7 # GOAWAY
             Stream_Done = True
-        Else If F.Type_Id == 3 And F.Stream_Id == Stream_Id # RST_STREAM
+        Else If F.Type_Id == 3 and F.Stream_Id == Stream_Id # RST_STREAM
             Stream_Done = True
         End If
     End Loop

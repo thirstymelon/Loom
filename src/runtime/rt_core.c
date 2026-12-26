@@ -258,6 +258,36 @@ char* loom_file_read_all(const char* path, int* err) {
     return buf;
 }
 
+char* loom_file_read_all_handle(void* handle, int* err) {
+    FILE* f = (FILE*)handle;
+    if (!f) {
+        if (err) *err = 1;
+        char* empty = (char*)calloc(1, 1);
+        return empty ? empty : "";
+    }
+    long cur = ftell(f);
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size < 0) {
+        if (cur >= 0) fseek(f, cur, SEEK_SET);
+        if (err) *err = 3;
+        char* empty = (char*)calloc(1, 1);
+        return empty ? empty : "";
+    }
+    char* buf = (char*)malloc((size_t)size + 1);
+    if (!buf) {
+        if (cur >= 0) fseek(f, cur, SEEK_SET);
+        if (err) *err = 4;
+        char* empty = (char*)calloc(1, 1);
+        return empty ? empty : "";
+    }
+    size_t read_bytes = fread(buf, 1, (size_t)size, f);
+    buf[read_bytes] = '\0';
+    if (err) *err = 0;
+    return buf;
+}
+
 uint64_t loom_file_write(void* handle, const void* data, uint64_t len, int* err) {
     if (!handle || !data) {
         if (err) *err = 1;

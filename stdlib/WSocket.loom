@@ -24,7 +24,7 @@ Tagged Record Socket
     Is_Open   : Boolean
     Is_Client : Boolean
 Drop
-    If Is_Open And Fd >= 0
+    If Is_Open and Fd >= 0
         _ = Tcp_Close(Fd)
         Is_Open = False
         Fd = -1
@@ -36,7 +36,7 @@ Block Rol32 Takes
     Bits : Unsigned_32
 Produces Unsigned_32
 Implements
-    Give Wrapping((Val LSL Bits) | (Val LSR (32 - Bits)))
+    Give Wrapping((Val LSL Bits) OR (Val LSR (32 - Bits)))
 End Rol32
 
 Block Base64_Encode Takes
@@ -54,29 +54,29 @@ Declares
     Rem    : Unsigned_64
 Implements
     Len = Data.Length
-    Loop while I + 2 <= Len
+    Loop While I + 2 <= Len
         B0 = Data[I] as Unsigned_32
         B1 = Data[I + 1] as Unsigned_32
         B2 = Data[I + 2] as Unsigned_32
-        Triple = (B0 LSL 16) | (B1 LSL 8) | B2
-        Out += (B64[((Triple LSR 18) & 63) + 1] as Character)
-        Out += (B64[((Triple LSR 12) & 63) + 1] as Character)
-        Out += (B64[((Triple LSR 6) & 63) + 1] as Character)
-        Out += (B64[(Triple & 63) + 1] as Character)
+        Triple = (B0 LSL 16) OR (B1 LSL 8) OR B2
+        Out += (B64[((Triple LSR 18) AND 63) + 1] as Character)
+        Out += (B64[((Triple LSR 12) AND 63) + 1] as Character)
+        Out += (B64[((Triple LSR 6) AND 63) + 1] as Character)
+        Out += (B64[(Triple AND 63) + 1] as Character)
         I = I + 3
     End Loop
     Rem = Len - (I - 1)
     If Rem == 1
         Triple = (Data[I] as Unsigned_32) LSL 16
-        Out += (B64[((Triple LSR 18) & 63) + 1] as Character)
-        Out += (B64[((Triple LSR 12) & 63) + 1] as Character)
+        Out += (B64[((Triple LSR 18) AND 63) + 1] as Character)
+        Out += (B64[((Triple LSR 12) AND 63) + 1] as Character)
         Out += (61 as Character)
         Out += (61 as Character)
     Else If Rem == 2
-        Triple = ((Data[I] as Unsigned_32) LSL 16) | ((Data[I + 1] as Unsigned_32) LSL 8)
-        Out += (B64[((Triple LSR 18) & 63) + 1] as Character)
-        Out += (B64[((Triple LSR 12) & 63) + 1] as Character)
-        Out += (B64[((Triple LSR 6) & 63) + 1] as Character)
+        Triple = ((Data[I] as Unsigned_32) LSL 16) OR ((Data[I + 1] as Unsigned_32) LSL 8)
+        Out += (B64[((Triple LSR 18) AND 63) + 1] as Character)
+        Out += (B64[((Triple LSR 12) AND 63) + 1] as Character)
+        Out += (B64[((Triple LSR 6) AND 63) + 1] as Character)
         Out += (61 as Character)
     End If
     Give Out
@@ -108,35 +108,35 @@ Declares
     Temp          : Unsigned_32 = 0
     Digest        : Unsigned_8 Array[20]
 Implements
-    Loop while I <= Client_Key.Length
+    Loop While I <= Client_Key.Length
         Msg.Push(Client_Key[I])
         I = I + 1
     End Loop
     I = 1
-    Loop while I <= Magic.Length
+    Loop While I <= Magic.Length
         Msg.Push(Magic[I])
         I = I + 1
     End Loop
     Orig_Len_Bits = (Msg.Length as Unsigned_64) * 8
     Msg.Push(0x80)
-    Loop while (Msg.Length % 64) != 56
+    Loop While (Msg.Length % 64) != 56
         Msg.Push(0)
     End Loop
     I = 0
-    Loop while I < 8
-        Msg.Push(((Orig_Len_Bits LSR (56 - (I * 8))) & 0xFF) as Unsigned_8)
+    Loop While I < 8
+        Msg.Push(((Orig_Len_Bits LSR (56 - (I * 8))) AND 0xFF) as Unsigned_8)
         I = I + 1
     End Loop
 
-    Loop while Chunk < Msg.Length
+    Loop While Chunk < Msg.Length
         T = 0
-        Loop while T < 16
-            W[T + 1] = ((Msg[Chunk + (T * 4) + 1] as Unsigned_32) LSL 24) | ((Msg[Chunk + (T * 4) + 2] as Unsigned_32) LSL 16) | ((Msg[Chunk + (T * 4) + 3] as Unsigned_32) LSL 8) | (Msg[Chunk + (T * 4) + 4] as Unsigned_32)
+        Loop While T < 16
+            W[T + 1] = ((Msg[Chunk + (T * 4) + 1] as Unsigned_32) LSL 24) OR ((Msg[Chunk + (T * 4) + 2] as Unsigned_32) LSL 16) OR ((Msg[Chunk + (T * 4) + 3] as Unsigned_32) LSL 8) OR (Msg[Chunk + (T * 4) + 4] as Unsigned_32)
             T = T + 1
         End Loop
         T = 16
-        Loop while T < 80
-            W[T + 1] = Rol32(W[T - 2] ^ W[T - 7] ^ W[T - 13] ^ W[T - 15], 1)
+        Loop While T < 80
+            W[T + 1] = Rol32(W[T - 2] XOR W[T - 7] XOR W[T - 13] XOR W[T - 15], 1)
             T = T + 1
         End Loop
         A = H0
@@ -145,18 +145,18 @@ Implements
         D = H3
         E = H4
         T = 0
-        Loop while T < 80
+        Loop While T < 80
             If T < 20
-                F = (B & C) | ((~B) & D)
+                F = (B AND C) OR ((NOT B) AND D)
                 K = 0x5A827999
             Else If T < 40
-                F = B ^ C ^ D
+                F = B XOR C XOR D
                 K = 0x6ED9EBA1
             Else If T < 60
-                F = (B & C) | (B & D) | (C & D)
+                F = (B AND C) OR (B AND D) OR (C AND D)
                 K = 0x8F1BBCDC
             Else
-                F = B ^ C ^ D
+                F = B XOR C XOR D
                 K = 0xCA62C1D6
             End If
             Temp = Wrapping(Rol32(A, 5) + F + E + K + W[T + 1])
@@ -176,12 +176,12 @@ Implements
     End Loop
 
     I = 0
-    Loop while I < 4
-        Digest[I + 1]  = ((H0 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
-        Digest[I + 5]  = ((H1 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
-        Digest[I + 9]  = ((H2 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
-        Digest[I + 13] = ((H3 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
-        Digest[I + 17] = ((H4 LSR (24 - (I * 8))) & 0xFF) as Unsigned_8
+    Loop While I < 4
+        Digest[I + 1]  = ((H0 LSR (24 - (I * 8))) AND 0xFF) as Unsigned_8
+        Digest[I + 5]  = ((H1 LSR (24 - (I * 8))) AND 0xFF) as Unsigned_8
+        Digest[I + 9]  = ((H2 LSR (24 - (I * 8))) AND 0xFF) as Unsigned_8
+        Digest[I + 13] = ((H3 LSR (24 - (I * 8))) AND 0xFF) as Unsigned_8
+        Digest[I + 17] = ((H4 LSR (24 - (I * 8))) AND 0xFF) as Unsigned_8
         I = I + 1
     End Loop
 
@@ -202,7 +202,7 @@ Block To_Lower_Ascii Takes
     Ch : Unsigned_8
 Produces Unsigned_8
 Implements
-    If Ch >= 65 And Ch <= 90
+    If Ch >= 65 and Ch <= 90
         Give Ch + 32
     End If
     Give Ch
@@ -225,23 +225,23 @@ Declares
     Out       : Text
 Implements
     Len = Headers.Length
-    Loop while I <= Len
+    Loop While I <= Len
         Line_Start = I
-        Loop while I <= Len And Headers[I] != 10
+        Loop While I <= Len and Headers[I] != 10
             I = I + 1
         End Loop
         Line_End = I - 1
-        If Line_End >= Line_Start And Headers[Line_End] == 13
+        If Line_End >= Line_Start and Headers[Line_End] == 13
             Line_End = Line_End - 1
         End If
         Colon_Pos = Line_Start
-        Loop while Colon_Pos <= Line_End And Headers[Colon_Pos] != 58
+        Loop While Colon_Pos <= Line_End and Headers[Colon_Pos] != 58
             Colon_Pos = Colon_Pos + 1
         End Loop
-        If Colon_Pos <= Line_End And (Colon_Pos - Line_Start) == Name.Length
+        If Colon_Pos <= Line_End and (Colon_Pos - Line_Start) == Name.Length
             Match_Ok = True
             K = 1
-            Loop while K <= Name.Length
+            Loop While K <= Name.Length
                 If To_Lower_Ascii(Headers[Line_Start + K - 1]) != To_Lower_Ascii(Name[K])
                     Match_Ok = False
                     Exit
@@ -250,15 +250,15 @@ Implements
             End Loop
             If Match_Ok
                 Val_Start = Colon_Pos + 1
-                Loop while Val_Start <= Line_End And (Headers[Val_Start] == 32 Or Headers[Val_Start] == 9)
+                Loop While Val_Start <= Line_End and (Headers[Val_Start] == 32 or Headers[Val_Start] == 9)
                     Val_Start = Val_Start + 1
                 End Loop
                 Val_End = Line_End
-                Loop while Val_End >= Val_Start And (Headers[Val_End] == 32 Or Headers[Val_End] == 9)
+                Loop While Val_End >= Val_Start and (Headers[Val_End] == 32 or Headers[Val_End] == 9)
                     Val_End = Val_End - 1
                 End Loop
                 K = Val_Start
-                Loop while K <= Val_End
+                Loop While K <= Val_End
                     Out += (Headers[K] as Character)
                     K = K + 1
                 End Loop
@@ -280,7 +280,7 @@ Declares
     Mask_Key : Unsigned_8 Array[4]
     Sent     : Signed_64
 Implements
-    Frame.Push(0x80 | Opcode_Val)
+    Frame.Push(0x80 OR Opcode_Val)
     If Masked
         Frame.Push(0x80)
         _ = System_Random(Address(Mask_Key[1]), 4)
@@ -316,23 +316,23 @@ Implements
     If Masked
         Mask_Bit = 0x80
     End If
-    Frame.Push(0x80 | Opcode_Val)
+    Frame.Push(0x80 OR Opcode_Val)
     If Len < 126
-        Frame.Push(Mask_Bit | (Len as Unsigned_8))
+        Frame.Push(Mask_Bit OR (Len as Unsigned_8))
     Else If Len <= 65535
-        Frame.Push(Mask_Bit | 126)
-        Frame.Push(((Len LSR 8) & 0xFF) as Unsigned_8)
-        Frame.Push((Len & 0xFF) as Unsigned_8)
+        Frame.Push(Mask_Bit OR 126)
+        Frame.Push(((Len LSR 8) AND 0xFF) as Unsigned_8)
+        Frame.Push((Len AND 0xFF) as Unsigned_8)
     Else
-        Frame.Push(Mask_Bit | 127)
-        Frame.Push(((Len LSR 56) & 0xFF) as Unsigned_8)
-        Frame.Push(((Len LSR 48) & 0xFF) as Unsigned_8)
-        Frame.Push(((Len LSR 40) & 0xFF) as Unsigned_8)
-        Frame.Push(((Len LSR 32) & 0xFF) as Unsigned_8)
-        Frame.Push(((Len LSR 24) & 0xFF) as Unsigned_8)
-        Frame.Push(((Len LSR 16) & 0xFF) as Unsigned_8)
-        Frame.Push(((Len LSR 8) & 0xFF) as Unsigned_8)
-        Frame.Push((Len & 0xFF) as Unsigned_8)
+        Frame.Push(Mask_Bit OR 127)
+        Frame.Push(((Len LSR 56) AND 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 48) AND 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 40) AND 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 32) AND 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 24) AND 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 16) AND 0xFF) as Unsigned_8)
+        Frame.Push(((Len LSR 8) AND 0xFF) as Unsigned_8)
+        Frame.Push((Len AND 0xFF) as Unsigned_8)
     End If
 
     If Masked
@@ -341,12 +341,12 @@ Implements
         Frame.Push(Mask_Key[2])
         Frame.Push(Mask_Key[3])
         Frame.Push(Mask_Key[4])
-        Loop while I <= Len
-            Frame.Push(Payload[I] ^ Mask_Key[((I - 1) % 4) + 1])
+        Loop While I <= Len
+            Frame.Push(Payload[I] XOR Mask_Key[((I - 1) % 4) + 1])
             I = I + 1
         End Loop
     Else
-        Loop while I <= Len
+        Loop While I <= Len
             Frame.Push(Payload[I])
             I = I + 1
         End Loop
@@ -370,7 +370,7 @@ Declares
     Resp     : Text
     Sent     : Signed_64
 Implements
-    If Not Stream.Is_Open Or Stream.Fd < 0
+    If not Stream.Is_Open or Stream.Fd < 0
         Give Net_Error.Err_Invalid_Fd
     End If
     Ws_Key = Extract_Header(Req.Headers, "sec-websocket-key")
@@ -434,7 +434,7 @@ Implements
         Give Net_Error.Err_Io
     End If
     # Expect "HTTP/1.1 101" -> indices 10, 11, 12 == '1', '0', '1'
-    If Resp[10] != 49 Or Resp[11] != 48 Or Resp[12] != 49
+    If Resp[10] != 49 or Resp[11] != 48 or Resp[12] != 49
         _ = Tcp_Close(New_Fd)
         Give Net_Error.Err_Io
     End If
@@ -453,10 +453,10 @@ Declares
     Empty : Unsigned_8 Array[1]
     I     : Unsigned_64 = 1
 Implements
-    If Not This.Is_Open Or This.Fd < 0
+    If not This.Is_Open or This.Fd < 0
         Give Net_Error.Err_Invalid_Fd
     End If
-    Loop while I <= Msg.Length
+    Loop While I <= Msg.Length
         Raw.Push(Msg[I])
         I = I + 1
     End Loop
@@ -471,7 +471,7 @@ Block Send_Binary Takes
     Data : Unsigned_8 Slice
 Produces Signed_64 or Net.Net_Error
 Implements
-    If Not This.Is_Open Or This.Fd < 0
+    If not This.Is_Open or This.Fd < 0
         Give Net_Error.Err_Invalid_Fd
     End If
     Give Send_Frame_Bytes(This.Fd, 2, Data, This.Is_Client)
@@ -486,10 +486,10 @@ Declares
     Empty : Unsigned_8 Array[1]
     I     : Unsigned_64 = 1
 Implements
-    If Not This.Is_Open Or This.Fd < 0
+    If not This.Is_Open or This.Fd < 0
         Give Net_Error.Err_Invalid_Fd
     End If
-    Loop while I <= Payload.Length
+    Loop While I <= Payload.Length
         Raw.Push(Payload[I])
         I = I + 1
     End Loop
@@ -508,10 +508,10 @@ Declares
     Empty : Unsigned_8 Array[1]
     I     : Unsigned_64 = 1
 Implements
-    If Not This.Is_Open Or This.Fd < 0
+    If not This.Is_Open or This.Fd < 0
         Give Net_Error.Err_Invalid_Fd
     End If
-    Loop while I <= Payload.Length
+    Loop While I <= Payload.Length
         Raw.Push(Payload[I])
         I = I + 1
     End Loop
@@ -542,7 +542,7 @@ Declares
     Byte_Val    : Unsigned_8
     Out_Msg     : Message
 Implements
-    If Not This.Is_Open Or This.Fd < 0
+    If not This.Is_Open or This.Fd < 0
         Give Net_Error.Err_Invalid_Fd
     End If
 
@@ -553,22 +553,22 @@ Implements
         End If
         B0 = Hdr[1]
         B1 = Hdr[2]
-        Op = B0 & 0x0F
-        Masked = (B1 & 0x80) != 0
-        Payload_Len = (B1 & 0x7F) as Unsigned_64
+        Op = B0 AND 0x0F
+        Masked = (B1 AND 0x80) != 0
+        Payload_Len = (B1 AND 0x7F) as Unsigned_64
 
         If Payload_Len == 126
             Ext = Net.Tcp_Receive_Exactly(This.Fd, 2)
             If Ext.Length < 2
                 Give Net_Error.Err_Io
             End If
-            Payload_Len = ((Ext[1] as Unsigned_64) LSL 8) | (Ext[2] as Unsigned_64)
+            Payload_Len = ((Ext[1] as Unsigned_64) LSL 8) OR (Ext[2] as Unsigned_64)
         Else If Payload_Len == 127
             Ext = Net.Tcp_Receive_Exactly(This.Fd, 8)
             If Ext.Length < 8
                 Give Net_Error.Err_Io
             End If
-            Payload_Len = ((Ext[1] as Unsigned_64) LSL 56) | ((Ext[2] as Unsigned_64) LSL 48) | ((Ext[3] as Unsigned_64) LSL 40) | ((Ext[4] as Unsigned_64) LSL 32) | ((Ext[5] as Unsigned_64) LSL 24) | ((Ext[6] as Unsigned_64) LSL 16) | ((Ext[7] as Unsigned_64) LSL 8) | (Ext[8] as Unsigned_64)
+            Payload_Len = ((Ext[1] as Unsigned_64) LSL 56) OR ((Ext[2] as Unsigned_64) LSL 48) OR ((Ext[3] as Unsigned_64) LSL 40) OR ((Ext[4] as Unsigned_64) LSL 32) OR ((Ext[5] as Unsigned_64) LSL 24) OR ((Ext[6] as Unsigned_64) LSL 16) OR ((Ext[7] as Unsigned_64) LSL 8) OR (Ext[8] as Unsigned_64)
         End If
 
         If Masked
@@ -590,10 +590,10 @@ Implements
                 Give Net_Error.Err_Io
             End If
             I = 1
-            Loop while I <= Payload_Len
+            Loop While I <= Payload_Len
                 Byte_Val = Payload_Txt[I]
                 If Masked
-                    Byte_Val = Byte_Val ^ Mask_Key[((I - 1) % 4) + 1]
+                    Byte_Val = Byte_Val XOR Mask_Key[((I - 1) % 4) + 1]
                 End If
                 Bytes_Vec.Push(Byte_Val)
                 If Op != 2
@@ -613,7 +613,7 @@ Implements
             Skip
         End If
 
-        Out_Msg.Fin = (B0 & 0x80) != 0
+        Out_Msg.Fin = (B0 AND 0x80) != 0
         Out_Msg.Close_Code = 0
         If Op == 1
             Out_Msg.Kind = Kind.Text_Msg
@@ -622,7 +622,7 @@ Implements
         Else If Op == 8
             Out_Msg.Kind = Kind.Close
             If Bytes_Vec.Length >= 2
-                Out_Msg.Close_Code = ((Bytes_Vec[1] as Unsigned_16) LSL 8) | (Bytes_Vec[2] as Unsigned_16)
+                Out_Msg.Close_Code = ((Bytes_Vec[1] as Unsigned_16) LSL 8) OR (Bytes_Vec[2] as Unsigned_16)
             End If
         Else If Op == 10
             Out_Msg.Kind = Kind.Pong
@@ -645,10 +645,10 @@ Declares
     Frame : Unsigned_8 Vector = {}
     I     : Unsigned_64 = 1
 Implements
-    If This.Is_Open And This.Fd >= 0
-        Frame.Push(((Code LSR 8) & 0xFF) as Unsigned_8)
-        Frame.Push((Code & 0xFF) as Unsigned_8)
-        Loop while I <= Reason.Length
+    If This.Is_Open and This.Fd >= 0
+        Frame.Push(((Code LSR 8) AND 0xFF) as Unsigned_8)
+        Frame.Push((Code AND 0xFF) as Unsigned_8)
+        Loop While I <= Reason.Length
             Frame.Push(Reason[I])
             I = I + 1
         End Loop

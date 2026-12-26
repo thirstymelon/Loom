@@ -41,7 +41,7 @@ class Http2Http3ServerTests(unittest.TestCase):
     def test_hpack_roundtrip(self):
         code = r"""Module TestHpack
 Import Hpack
-use Hpack
+Use Hpack
 
 Block Main Declares
     Ctx : Context
@@ -69,14 +69,14 @@ End Main
     def test_http2_frame_formatting(self):
         code = r"""Module TestH2Frame
 Import Http2
-use Http2
+Use Http2
 
 Block Main Declares
     Payload : Text
     Frm : Text
 Implements
     Payload += "pingdata"
-    Frm = Http2.Format_Frame(Payload.Length as Unsigned_32, 6 as Unsigned_8, 0 as Unsigned_8, 0 as Unsigned_32, Payload)
+    Frm = Http2.Format_Frame(Payload.Length As Unsigned_32, 6 As Unsigned_8, 0 As Unsigned_8, 0 As Unsigned_32, Payload)
     If Frm.Length == 17
         Print("PASS_H2_FRAME\n")
     Else
@@ -147,7 +147,7 @@ End Main
     def test_http3_framing(self):
         code = r"""Module TestH3Frame
 Import Http3
-use Http3
+Use Http3
 
 Block Main Declares
     Payload : Text
@@ -169,7 +169,7 @@ End Main
             self.skipTest("HttpServer library not found")
         code = r"""Module TestServerLib
 Import HttpServer
-use HttpServer
+Use HttpServer
 
 Block Main Declares
     Raw : Text
@@ -183,14 +183,14 @@ Implements
 
     Raw += "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n"
     Req = HttpServer.Parse_Request(Raw)
-    If Req.Method == Exp_Method And Req.Path == Exp_Path
+    If Req.Method == Exp_Method and Req.Path == Exp_Path
         Print("PASS_SERVER_PARSE\n")
     End If
 
     Res = HttpServer.Res_New()
     Res = HttpServer.Res_Status(Res, 200)
     Res = HttpServer.Res_Json(Res, "{\"status\":\"healthy\"}")
-    If Res.Status_Code == 200 And Res.Body.Length > 0
+    If Res.Status_Code == 200 and Res.Body.Length > 0
         Print("PASS_SERVER_RESPONSE\n")
     End If
 End Main

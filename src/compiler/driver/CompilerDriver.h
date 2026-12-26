@@ -59,6 +59,19 @@
 #include "../parser/Parser.h"
 
 namespace loom {
+inline std::string cIdentifier(const std::string& name) {
+    std::string out = name;
+    for (char& ch : out) {
+        if (ch == '.') ch = '_';
+    }
+    return out;
+}
+
+inline std::string cShortName(const std::string& name) {
+    auto pos = name.rfind('.');
+    return pos == std::string::npos ? name : name.substr(pos + 1);
+}
+
 inline std::string cTypeName(const Type& t) {
     switch (t.kind) {
         case TypeKind::Boolean: return "bool";
@@ -81,8 +94,8 @@ inline std::string cTypeName(const Type& t) {
         case TypeKind::Slice: return "loom_slice_t";
         case TypeKind::Array:
             return (t.pointeeType ? cTypeName(*t.pointeeType) : "void") + "*";
-        case TypeKind::Enum: return t.name;
-        case TypeKind::Record: return t.name;
+        case TypeKind::Enum: return cIdentifier(t.name);
+        case TypeKind::Record: return cIdentifier(t.name);
         default: return "void";
     }
 }
@@ -101,23 +114,30 @@ void generateCHeader(const std::string& path, const std::vector<Function>& fs,
     out << "typedef struct {\n    void* data;\n    size_t length;\n} loom_slice_t;\n\n";
 
     for (const auto& e : enums) {
+        std::string cEnum = cIdentifier(e.name);
         out << "typedef enum {\n";
         for (std::size_t i = 0; i < e.variants.size(); ++i) {
-            out << "    " << e.name << "_" << e.variants[i].name << " = " << e.variants[i].magnitude;
+            out << "    " << cEnum << "_" << e.variants[i].name << " = " << e.variants[i].magnitude;
             if (i + 1 < e.variants.size()) out << ",";
             out << "\n";
         }
-        out << "} " << e.name << ";\n\n";
+        out << "} " << cEnum << ";\n";
+        std::string shortEnum = cShortName(e.name);
+        if (shortEnum != cEnum) out << "typedef " << cEnum << " " << shortEnum << ";\n";
+        out << "\n";
     }
 
     for (const auto& r : records) {
+        std::string cRec = cIdentifier(r.name);
         if (r.isPacked) out << "#pragma pack(push, 1)\n";
         out << "typedef struct " << (r.isPacked ? "__attribute__((packed)) " : "") << "{\n";
         for (const auto& f : r.fields) {
             out << "    " << cTypeName(f.type) << " " << f.name << ";\n";
         }
-        out << "} " << r.name << ";\n";
-        out << "typedef " << r.name << " " << r.name << "_t;\n";
+        out << "} " << cRec << ";\n";
+        out << "typedef " << cRec << " " << cRec << "_t;\n";
+        std::string shortRec = cShortName(r.name);
+        if (shortRec != cRec) out << "typedef " << cRec << " " << shortRec << ";\n";
         if (r.isPacked) out << "#pragma pack(pop)\n";
         out << "\n";
     }
@@ -125,7 +145,8 @@ void generateCHeader(const std::string& path, const std::vector<Function>& fs,
     for (const auto& f : fs) {
         if (f.isTest) continue;
         std::string ret = f.result ? cTypeName(*f.result) : "void";
-        out << ret << " " << f.name << "(";
+        std::string cFn = cIdentifier(f.name);
+        out << ret << " " << cFn << "(";
         if (f.params.empty()) {
             out << "void";
         } else {
@@ -181,7 +202,7 @@ inline void printCompilerHelp(std::ostream& out, bool useColor) {
     const std::string cyan = useColor ? "\033[1;36m" : "";
     const std::string dim  = useColor ? "\033[2m" : "";
     const std::string rst  = useColor ? "\033[0m" : "";
-    out << bold << cyan << "loomc 1.7.0" << rst << dim << " (LLVM " << LLVM_VERSION_STRING << ") — Loom Native & Embedded Compiler\n\n" << rst
+    out << bold << cyan << "loomc 2.0.0" << rst << dim << " (LLVM " << LLVM_VERSION_STRING << ") — Loom Native & Embedded Compiler\n\n" << rst
         << bold << "Usage:\n" << rst
         << "  loomc <input.loom> [output.ll] [options]\n"
         << "  loomc --check <input.loom>... [options]\n"
@@ -200,7 +221,7 @@ inline void printCompilerHelp(std::ostream& out, bool useColor) {
         << "  --release                   Enable -O3 optimizations and target CPU tuning\n"
         << "  --size, -Oz                 Optimize aggressively for minimal binary size\n"
         << "  -g, --debug                 Emit DWARF source-level debug info\n"
-        << "  --sanitize=<types>          Enable LLVM sanitizers (address, undefined, thread)\n"
+        << "  --sanitize=<types>          Enable sanitizers (address, undefined, leak, stack, bounds, overflow)\n"
         << "  --opt-report                Print constant folding, vectorization, and bounds report\n"
         << "  --target <triple>           Override LLVM target triple\n"
         << "  --cpu <cpu>                 Override target CPU (e.g. cortex-m0plus, apple-m2)\n"
@@ -221,7 +242,7 @@ inline int compilerMain(int argc, char** argv) {
     if ((isatty(STDOUT_FILENO) || std::getenv("LOOM_COLOR") != nullptr) && std::getenv("NO_COLOR") == nullptr) stdoutColor = true;
 #endif
     if (argc == 2 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-V")) {
-        std::cout << "loomc 1.7.0 (LLVM " << LLVM_VERSION_STRING << ")\n";
+        std::cout << "loomc 2.0.0 (LLVM " << LLVM_VERSION_STRING << ")\n";
         return 0;
     }
     if (argc == 2 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
@@ -291,11 +312,8 @@ inline int compilerMain(int argc, char** argv) {
         }
         else inputs.push_back(arg);
     }
-    if (checkOnly && inputs.size() > 1 && !namedOutput && !objectOutput) {
-        if (inputs.size() == 2) inputs.pop_back();
-    }
     if (inputs.empty() || (!checkOnly && !namedOutput && (inputs.size() > 2 || (objectOutput && inputs.size() != 2))) ||
-        (namedOutput && !(objectOutput || graphData)) || (graphData && !namedOutput)) {
+        (graphData && !namedOutput)) {
         bool useColor = false;
 #ifndef _WIN32
         if ((isatty(STDERR_FILENO) || std::getenv("LOOM_COLOR") != nullptr) && std::getenv("NO_COLOR") == nullptr) useColor = true;
@@ -326,7 +344,7 @@ inline int compilerMain(int argc, char** argv) {
         if (baremetal) {
             auto autoLoadDir = [&](const std::filesystem::path& dirPath) {
                 std::string dirStr = dirPath.string();
-                if (dirStr.find("bsp") == std::string::npos && dirStr.find("rp2040") == std::string::npos) return;
+                if (dirStr.find("bsp") == std::string::npos && dirStr.find("rp2040") == std::string::npos && dirStr.find("esp32") == std::string::npos && dirStr.find("avr") == std::string::npos) return;
                 std::error_code ec;
                 if (std::filesystem::is_directory(dirPath, ec)) {
                     for (const auto& entry : std::filesystem::directory_iterator(dirPath, ec)) {
@@ -347,7 +365,8 @@ inline int compilerMain(int argc, char** argv) {
         } else {
             auto registerStdlibDir = [&](const std::filesystem::path& dirPath) {
                 std::string dirStr = dirPath.string();
-                if (dirStr.find("stdlib") == std::string::npos) return;
+                if (dirStr.find("stdlib") == std::string::npos &&
+                    loom::lower(dirPath.filename().string()) != "std") return;
                 std::error_code ec;
                 if (std::filesystem::is_directory(dirPath, ec)) {
                     for (const auto& entry : std::filesystem::directory_iterator(dirPath, ec)) {
@@ -418,7 +437,7 @@ inline int compilerMain(int argc, char** argv) {
                                 if (modStart != std::string::npos) {
                                     std::size_t modEnd = rest.find_first_of(" \t\r\n;", modStart);
                                     std::string modName = rest.substr(modStart, modEnd == std::string::npos ? std::string::npos : modEnd - modStart);
-                                    if (!modName.empty()) {
+                                    if (!modName.empty() && !knownModuleFiles.count(loom::lower(modName))) {
                                         knownModuleFiles[loom::lower(modName)] = pStr;
                                     }
                                 }
@@ -466,9 +485,8 @@ inline int compilerMain(int argc, char** argv) {
                 std::size_t start = line.find_first_not_of(" \t\r\n");
                 if (start == std::string::npos) continue;
                 bool isImport = (line.substr(start, 6) == "Import" || line.substr(start, 6) == "import") && (start + 6 == line.size() || isspace(static_cast<unsigned char>(line[start + 6])));
-                bool isUse = (line.substr(start, 3) == "use" || line.substr(start, 3) == "Use") && (start + 3 == line.size() || isspace(static_cast<unsigned char>(line[start + 3])));
-                if (isImport || isUse) {
-                    std::size_t kwLen = isImport ? 6 : 3;
+                if (isImport) {
+                    std::size_t kwLen = 6;
                     std::string rest = line.substr(start + kwLen);
                     auto eqPos = rest.find('=');
                     if (eqPos != std::string::npos) {
@@ -767,9 +785,10 @@ inline int compilerMain(int argc, char** argv) {
             functions.push_back(std::move(testRunner));
             nativeEntry = true;
         }
-        loom::Analyzer analyzer(baremetal);
+        loom::Analyzer analyzer(baremetal, targetTriple + " " + targetCpu);
         analyzer.safetyProfile = safetyProfile;
         analyzer.strictBsp = strictBsp;
+        analyzer.formalVerificationSources = parser.formalVerificationModuleSources();
         analyzer.run(functions, globals, enums, records, modules, imports, uses, importAliases);
         if (!emitCHeaderPath.empty()) {
             loom::generateCHeader(emitCHeaderPath, functions, records, enums);
@@ -779,12 +798,12 @@ inline int compilerMain(int argc, char** argv) {
             return 0;
         }
         if (graphData) {
-            loom::writeGraphData(functions, globals, outputPath);
+            loom::writeGraphData(functions, globals, outputPath, &analyzer);
             return 0;
         }
         loom::OptReport report;
         report.enabled = optReport;
-        loom::Generator generator(inputs.front(), analyzer, release, &report, baremetal, nullptr, emitDebug);
+        loom::Generator generator(inputs.front(), analyzer, release, &report, baremetal, nullptr, emitDebug, sanitizeFlags);
         auto module = generator.run(functions, globals, records, nativeEntry);
         if (objectOutput) loom::writeObject(*module, outputPath, release, targetTriple, targetCpu, baremetal, &report, sizeOpt);
         else loom::writeIR(*module, outputPath.empty() ? std::nullopt : std::optional<std::string>(outputPath), release, targetTriple, targetCpu, baremetal, &report, sizeOpt);

@@ -43,7 +43,7 @@ Implements
     Cli.Is_Ready = False
 
     Conn = Quic.Connect_Quic(Host, Port)
-    If Not Conn.Is_Connected
+    If not Conn.Is_Connected
         Give Cli
     End If
 
@@ -90,7 +90,7 @@ Implements
     Resp.Headers = Hpack.Empty_Text()
     Resp.Body = Hpack.Empty_Text()
 
-    If Not Cli.Is_Ready
+    If not Cli.Is_Ready
         Give Resp
     End If
 
@@ -122,7 +122,7 @@ Implements
     Recvd_Payload = Quic.Stream_Read(Cli.Quic_Conn, Stream_Id)
     If Recvd_Payload.Length > 0
         Pos = 1
-        Loop while (Pos <= Recvd_Payload.Length)
+        Loop While (Pos <= Recvd_Payload.Length)
             Di = Quic.Varint_Decode(Recvd_Payload, Pos)
             Frame_Type = Di.Value
             Di = Quic.Varint_Decode(Recvd_Payload, Di.Next_Pos)
@@ -138,8 +138,8 @@ Implements
 
                     # Extract :status:
                     I = 1
-                    Loop while (I + 8 <= Decoded_Headers.Length)
-                        If (Decoded_Headers[I] as Unsigned_32) == 58 And (Decoded_Headers[I+1] as Unsigned_32) == 115 And (Decoded_Headers[I+2] as Unsigned_32) == 116 And (Decoded_Headers[I+3] as Unsigned_32) == 97 And (Decoded_Headers[I+4] as Unsigned_32) == 116 And (Decoded_Headers[I+5] as Unsigned_32) == 117 And (Decoded_Headers[I+6] as Unsigned_32) == 115 And (Decoded_Headers[I+7] as Unsigned_32) == 58
+                    Loop While (I + 8 <= Decoded_Headers.Length)
+                        If (Decoded_Headers[I] as Unsigned_32) == 58 and (Decoded_Headers[I+1] as Unsigned_32) == 115 and (Decoded_Headers[I+2] as Unsigned_32) == 116 and (Decoded_Headers[I+3] as Unsigned_32) == 97 and (Decoded_Headers[I+4] as Unsigned_32) == 116 and (Decoded_Headers[I+5] as Unsigned_32) == 117 and (Decoded_Headers[I+6] as Unsigned_32) == 115 and (Decoded_Headers[I+7] as Unsigned_32) == 58
                             Status_Digit = ((Decoded_Headers[I+9] as Signed_32) - 48) * 100 + ((Decoded_Headers[I+10] as Signed_32) - 48) * 10 + ((Decoded_Headers[I+11] as Signed_32) - 48)
                             Resp.Status = Status_Digit
                             Exit

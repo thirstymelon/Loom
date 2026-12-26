@@ -1,25 +1,225 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compiler & targets · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter pages…" aria-label="Filter"><h6>Docs</h6><a href="index.html" class="">Overview</a><a href="start.html" class="">Getting started</a><a href="learn.html" class="">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html" class="">Language reference</a><a href="internals.html" class="on">Compiler & targets</a><a class="sub" href="#pipeline">Pipeline</a><a class="sub" href="#safety">Safety</a><a class="sub" href="#targets">Targets</a><a class="sub" href="#rp2040-memory">RP2040 Memory Map</a><a class="sub" href="#repo">Repo map</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Compiler &amp; targets</h1><p class="lead">How a Loom program becomes machine code, and what the native target supports.</p><h2 id="pipeline">Pipeline</h2><p>The compiler is C++17 on top of LLVM. Source files pass through five stages:</p><ol><li><b>Lexer</b> turns text into tokens, including interpolated strings.</li><li><b>Parser</b> builds the AST and instantiates generic records and blocks by monomorphization.</li><li><b>Analyzer</b> checks types, control flow, module visibility and safety rules.</li><li><b>Constant evaluator</b> folds compile-time expressions.</li><li><b>Generator</b> lowers to LLVM IR, then LLVM optimizes and emits an object file.</li></ol><p><code>--opt-report</code> prints what the optimizer did, such as bounds checks removed or loops vectorized.</p><h2 id="safety">Safety model</h2><ul><li>Strong static typing with no implicit numeric conversion.</li><li>Runtime bounds checks on arrays, slices, vectors and strings, with static elimination where provable.</li><li>Wrapping integer overflow, defined rather than undefined.</li><li>Raw pointers and manual <code>Allocate</code>/<code>Release</code> are <b>not</b> checked for lifetime. Memory safety is up to the programmer.</li></ul><h2 id="targets">Targets</h2><table><tr><th>Target</th><th>Notes</th></tr><tr><td>Native (macOS Apple Silicon arm64, x86_64, Linux)</td><td>Full language: vectors, text, hash maps, tasks, file I/O, block pointers, dynamic allocation, SIMD/AIML primitives.</td></tr><tr><td>RP2040 Bare-Metal (ARM Cortex-M0+)</td><td>Freestanding Thumbv6-M. ROM bootloader stage 2 (CRC32 checked), vector table relocated to Scratchpad SRAM (VTOR <code>0x20040000</code>), SIO hardware divider, UF2 packing.</td></tr><tr><td>Freestanding AArch64</td><td>Emits freestanding ELF and flat binary with identity mapping support for bare-metal kernels.</td></tr></table>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compiler &amp; Verifiers · Loomverse</title>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
 
-<h2 id="rp2040-memory">RP2040 Embedded Memory Map & Layout</h2>
-<p>The RP2040 toolchain arranges code and data across Flash and four distinct SRAM stripes:</p>
-<table>
-<tr><th>Memory Region</th><th>Address Range</th><th>Size</th><th>Contents</th></tr>
-<tr><td><b>Boot2 ROM Stage</b></td><td><code>0x10000000 - 0x100000FF</code></td><td>256 B</td><td>SPI Flash configuration and bootloader checksum</td></tr>
-<tr><td><b>Flash (XIP)</b></td><td><code>0x10000100 - 0x101FFFFF</code></td><td>~2 MB</td><td>Executable <code>.text</code> and constants <code>.rodata</code></td></tr>
-<tr><td><b>SRAM 0-3 (Striped)</b></td><td><code>0x20000000 - 0x2003FFFF</code></td><td>256 KB</td><td>Static data <code>.data</code>, zero-fill <code>.bss</code>, and heap</td></tr>
-<tr><td><b>Scratchpad SRAM 4</b></td><td><code>0x20040000 - 0x20040FFF</code></td><td>4 KB</td><td>RAM Vector Table (VTOR relocated for zero-wait interrupt handling)</td></tr>
-<tr><td><b>Scratchpad SRAM 5</b></td><td><code>0x20041000 - 0x20041FFF</code></td><td>4 KB</td><td>Dual-Core Stacks (Core 0 Stack: <code>0x20041800</code>, Core 1 Stack: <code>0x20042000</code>)</td></tr>
-<tr><td><b>SIO Hardware</b></td><td><code>0x0D0000000</code></td><td>-</td><td>Single-cycle GPIO and 8-cycle 32-bit hardware divider</td></tr>
-</table><h2 id="repo">Repository map</h2><table><tr><th>Path</th><th>Contents</th></tr><tr><td><code>src/compiler/</code></td><td>Modular compiler: Lexer, parser, analyzer, evaluator, code generator (<code>loomc</code>)</td></tr><tr><td><code>src/driver.cpp</code></td><td>The <code>loom</code> project tool and package manager</td></tr><tr><td><code>src/lsp.cpp</code></td><td>Language server protocol implementation (<code>loom-lsp</code>)</td></tr><tr><td><code>src/runtime/</code></td><td>Modular runtime: smart pointers, collections, networking, threads, hashing</td></tr><tr><td><code>tests/</code></td><td>Frontend, CLI, docs, validation, safety, and benchmark suites</td></tr><tr><td><code>vscode-loom/</code></td><td>VS Code language support extension</td></tr></table><div class="pn"><a href="reference.html"><small>Previous</small>Language reference</a><span></span></div></article></main><script>
-const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow)\b/g;
-const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type)\b/g;
-document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
-const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-while(m=re.exec(s)){let x=m[0],e=E(x);
-if(m[1])o.push('<span class=c>'+e+'</span>');else if(m[2])o.push('<span class=s>'+e+'</span>');else if(m[3])o.push('<span class=n>'+e+'</span>');
-else if(m[4]){K.lastIndex=0;T.lastIndex=0;o.push(K.test(x)?'<span class=k>'+e+'</span>':T.test(x)?'<span class=t>'+e+'</span>':e)}else o.push(e)}
-el.innerHTML=o.join('')});
-document.querySelectorAll('pre').forEach(p=>{const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard.writeText(p.innerText.replace(/Copy$/,'').trimEnd());b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};p.appendChild(b)});
-const q=document.getElementById('q');q&&q.addEventListener('input',()=>{const v=q.value.toLowerCase();document.querySelectorAll('.side a').forEach(a=>a.style.display=a.textContent.toLowerCase().includes(v)?'':'none')});
-document.getElementById('mb')&&(mb.onclick=()=>document.body.classList.toggle('o'));
-</script></body></html>
+<header class="site-header">
+  <div class="header-left">
+    <a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loomverse<span class="brand-ver">v1.7.0</span></a>
+    <nav class="header-nav" aria-label="Top navigation">
+      <a href="index.html">Overview</a>
+      <a href="learn.html">Tutorials</a>
+      <a href="native.html">Native</a>
+      <a href="esp32.html">ESP32</a>
+      <a href="uno.html">UNO</a>
+      <a href="rp2040.html">Pico</a>
+      <a href="lasm.html">LASM</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+  <div class="header-actions">
+    <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <button id="menu-btn" class="menu-btn" type="button" aria-label="Toggle sidebar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      Menu
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="side" aria-label="Documentation">
+    <input id="side-search" class="side-search" type="search" placeholder="Filter pages…" aria-label="Filter pages">
+    <div class="nav-group">
+      <p class="nav-label">Start here</p>
+      <a class="nav-link" href="index.html">Overview &amp; Workspaces</a>
+      <a class="nav-link" href="start.html">Quick Start</a>
+      <a class="nav-link" href="learn.html">Complete Tutorials (12 Lessons)</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Targets &amp; Toolchains</p>
+      <a class="nav-link" href="native.html">Loom Native (Desktop &amp; Server)</a>
+      <a class="nav-link" href="esp32.html">Loom-ESP (ESP32)</a>
+      <a class="nav-link" href="uno.html">Loom-UNO (Arduino AVR)</a>
+      <a class="nav-link" href="rp2040.html">Loom-Pico (RP2040)</a>
+      <a class="nav-link" href="lasm.html">Loom-LASM &amp; Inline Assembly</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Reference</p>
+      <a class="nav-link" href="reference.html">Grammar, Syntax &amp; Style</a>
+      <a class="nav-link active" aria-current="page" href="internals.html">Compiler &amp; Verifiers</a>
+    </div>
+  </nav>
+
+  <div class="main-wrap">
+    <main id="main" class="article-col">
+      <span class="eyebrow">Architecture</span>
+      <h1>Compiler Pipeline &amp; Static Verifiers</h1>
+      <p class="lead">How <code>loomc</code> and <code>loom-lasm</code> turn Loom source files into verified LLVM IR, native binaries, and bare-metal firmware.</p>
+
+      <section id="pipeline" tabindex="-1">
+        <h2>Compilation Pipeline</h2>
+        <ol>
+          <li><strong>Lexer (<code>Lexer.h</code>)</strong>: Tokenizes UTF-8 source with exact line/column spans for diagnostics and LSP navigation.</li>
+          <li><strong>Parser (<code>Parser.h</code>)</strong>: Builds typed ASTs, resolves module-qualified types, monomorphizes generic <code>Block[T]</code> / <code>Record[T]</code>, and parses inline <code>LASM { ... }</code> bodies.</li>
+          <li><strong>Semantic Analyzer (<code>Analyzer.h</code>)</strong>: Runs bidirectional type inference, integer range analysis, borrow/escape checks, dimensional <code>Unit</code> algebra, and <code>Secret T</code> taint tracking.</li>
+          <li><strong>Whole-Program Safety Passes</strong>: Verifies <code>No_Alloc</code>, <code>No_Panic</code>, <code>Interrupt</code> safety, hardware pin conflicts, worst-case stack depth (WCSD), and MCU SRAM budgets.</li>
+          <li><strong>ConstEvaluator &amp; LLVM Codegen (<code>Generator.h</code>)</strong>: Evaluates <code>Comptime</code> expressions, emits LLVM IR with DWARF debug info (<code>-g</code>), volatile MMIO, inline assembly, and sanitizer instrumentation (<code>--sanitize</code>).</li>
+        </ol>
+      </section>
+
+      <section id="verifiers" tabindex="-1">
+        <h2>Static Verifier Matrix</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Verifier</th><th>What it prevents</th><th>Trigger</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Integer Range &amp; Overflow</td><td>Silent wraparound and out-of-range casts</td><td>Always active (opt out via <code>Wrapping</code>)</td></tr>
+              <tr><td>Borrow &amp; Escape Checker</td><td>Double-free, use-after-free, stack pointer escape</td><td>Always active</td></tr>
+              <tr><td>Unit Algebra</td><td>Adding/comparing incompatible physical units</td><td><code>Unit Name : Float_64</code></td></tr>
+              <tr><td>Secret Taint Tracking</td><td>Leaking keys to <code>Print</code>, <code>Write</code>, or UART</td><td><code>Secret T</code> (unlock via <code>Declassify</code>)</td></tr>
+              <tr><td>No_Alloc / No_Panic</td><td>Transitive heap allocation or panic in critical code</td><td><code>No_Alloc</code> / <code>No_Panic</code> on <code>Block</code></td></tr>
+              <tr><td>ISR Safety</td><td>Heap allocation or blocking delay/IO inside ISRs</td><td><code>Interrupt Block</code></td></tr>
+              <tr><td>Pin Conflict Checker</td><td>Binding one pin to two incompatible peripherals</td><td>Constant pin args in BSP calls</td></tr>
+              <tr><td>WCSD &amp; SRAM Budget</td><td>Stack overflow or exceeding MCU SRAM</td><td><code>--baremetal</code> / <code>--opt-report</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="diagnostics" tabindex="-1">
+        <h2>Compiler Diagnostics</h2>
+        <ul>
+          <li><code>E0001–E0099</code>: CLI argument and project configuration errors.</li>
+          <li><code>E1001–E1999</code>: Lexical, syntax, and type-checking errors.</li>
+          <li><code>E2001–E2999</code>: Module resolution, import, and symbol errors.</li>
+          <li><code>E3001–E3999</code>: Memory, borrow, and safety contract violations.</li>
+          <li><code>E4001</code>: Static stack overflow / MCU SRAM budget exceeded.</li>
+        </ul>
+      </section>
+
+      <div class="pager">
+        <a href="reference.html"><small>Previous</small><span>Grammar, Syntax &amp; Style</span></a>
+        <span></span>
+      </div>
+    </main>
+
+    <aside class="toc-col" aria-label="On this page">
+      <div class="toc-sticky">
+        <p class="toc-title">On this page</p>
+        <a href="#pipeline">Compilation pipeline</a>
+        <a href="#verifiers">Static verifier matrix</a>
+        <a href="#diagnostics">Diagnostics</a>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('loom-docs-theme');
+  if (saved === 'dark' || saved === 'light') root.setAttribute('data-theme', saved);
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const syncBtn = () => {
+      const dark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      themeBtn.setAttribute('aria-pressed', String(dark));
+    };
+    syncBtn();
+    themeBtn.addEventListener('click', () => {
+      const isDark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      const next = isDark ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('loom-docs-theme', next);
+      syncBtn();
+    });
+  }
+  const menuBtn = document.getElementById('menu-btn');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+  }
+  const searchInput = document.getElementById('side-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      document.querySelectorAll('.side a.nav-link').forEach((a) => {
+        a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  }
+  const KW = /\b(Module|Import|Use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|While|Until|In|Min|Max|Exit|Skip|Match|When|Where|Ensure|Record|Enum|Unit|Constant|Address|Deref|Cast|As|Try|Fallback|With|and|or|not|AND|OR|NOT|XOR|Mod|LSL|LSR|Print|Print_Line|Write|Write_Line|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|Unsafe|Lock|Interrupt|Secret|Declassify|Zeroize|Comptime|Requires|No_Alloc|No_Panic|LASM|Pio_Program|Pio_Interrupt|Periodic|Drop|Move|Copy|Borrow|Unique|Wrapping|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Channel|Mutex|Atomic|Future|Smt_Pointer|Block_Pointer|Task_Handle|Low_Level|Architecture|Register|Preserve|Section|Naked|Export|Raw|OffsetOf|SizeOf|SysReg|CSR|Fence)\b/g;
+  const TY = /\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|File_Handle|No_Type)\b/g;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  document.querySelectorAll('code.l, code.lasm').forEach((el) => {
+    const src = el.textContent;
+    const re = /(\/\/.*|#.*)|("(?:[^"\\]|\\.)*")|(\b0[xX][0-9A-Fa-f_]+\b|\b0[bB][01_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(src))) {
+      const txt = m[0], e = esc(txt);
+      if (m[1]) out.push('<span class="tok-c">' + e + '</span>');
+      else if (m[2]) out.push('<span class="tok-s">' + e + '</span>');
+      else if (m[3]) out.push('<span class="tok-n">' + e + '</span>');
+      else if (m[4]) {
+        KW.lastIndex = 0; TY.lastIndex = 0;
+        if (KW.test(txt)) out.push('<span class="tok-k">' + e + '</span>');
+        else if (TY.test(txt)) out.push('<span class="tok-t">' + e + '</span>');
+        else out.push(e);
+      } else out.push(e);
+    }
+    el.innerHTML = out.join('');
+  });
+  document.querySelectorAll('pre').forEach((pre) => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.addEventListener('click', () => {
+      const code = pre.querySelector('code');
+      navigator.clipboard.writeText((code ? code.innerText : pre.innerText).trimEnd());
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+    pre.appendChild(btn);
+  });
+  const tocLinks = document.querySelectorAll('.toc-sticky a');
+  if (tocLinks.length) {
+    if (CSS.supports('scroll-target-group: auto')) {
+      const sync = () => {
+        const cur = document.querySelector('.toc-sticky a:target-current');
+        tocLinks.forEach((l) => l.setAttribute('aria-current', l === cur ? 'true' : 'false'));
+      };
+      sync();
+      document.addEventListener('scrollend', sync);
+    } else {
+      const sections = Array.from(tocLinks).map((l) => document.getElementById(l.getAttribute('href').slice(1))).filter(Boolean);
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = entry.target.id;
+            tocLinks.forEach((l) => {
+              const active = l.getAttribute('href') === '#' + id;
+              l.classList.toggle('target-current', active);
+              l.setAttribute('aria-current', String(active));
+            });
+          }
+        });
+      }, { rootMargin: '-25% 0px -65% 0px', threshold: 0 });
+      sections.forEach((s) => obs.observe(s));
+    }
+  }
+})();
+</script>
+</body>
+</html>

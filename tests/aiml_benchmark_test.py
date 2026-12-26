@@ -57,9 +57,16 @@ Block Main
         C3 : Array[Float_32, 4]
         C4 : Array[Float_32, 4]
     Implements
-        A[1] = 1.0; A[2] = 2.0; A[3] = 3.0; A[4] = 4.0
-        B[1] = 5.0; B[2] = 6.0; B[3] = 7.0; B[4] = 8.0
-        Bias[1] = 10.0; Bias[2] = 20.0
+        A[1] = 1.0
+        A[2] = 2.0
+        A[3] = 3.0
+        A[4] = 4.0
+        B[1] = 5.0
+        B[2] = 6.0
+        B[3] = 7.0
+        B[4] = 8.0
+        Bias[1] = 10.0
+        Bias[2] = 20.0
 
         # C1 = A * B -> [19, 22, 43, 50]
         MatMul(A, B, C1, 2, 2, 2)
@@ -117,7 +124,10 @@ Block Main
         LN_Out : Array[Float_32, 4]
     Implements
         # 1. ReLU
-        Act[1] = -2.0; Act[2] = 0.0; Act[3] = 4.0; Act[4] = -1.5
+        Act[1] = -2.0
+        Act[2] = 0.0
+        Act[3] = 4.0
+        Act[4] = -1.5
         ReLU(Act, 4)
         Print(Act[1])
         Print(Act[2])
@@ -125,7 +135,10 @@ Block Main
         Print(Act[4])
 
         # 2. ReLU_Backward
-        Grad[1] = 10.0; Grad[2] = 20.0; Grad[3] = 30.0; Grad[4] = 40.0
+        Grad[1] = 10.0
+        Grad[2] = 20.0
+        Grad[3] = 30.0
+        Grad[4] = 40.0
         ReLU_Backward(Grad, Act, dAct, 4)
         Print(dAct[1])
         Print(dAct[2])
@@ -133,22 +146,28 @@ Block Main
         Print(dAct[4])
 
         # 3. Softmax
-        SM[1] = 0.0; SM[2] = 0.0
+        SM[1] = 0.0
+        SM[2] = 0.0
         Softmax(SM, 2)
         Print(SM[1])
         Print(SM[2])
 
         # 4. GELU (0.0 -> 0.0)
-        G_X[1] = 0.0; G_X[2] = 1.0
+        G_X[1] = 0.0
+        G_X[2] = 1.0
         GELU(G_X, 2)
         Print(G_X[1])
         Print(G_X[2])
 
         # 5. LayerNorm
-        LN_X[1] = 2.0; LN_X[2] = 4.0
-        LN_X[3] = 10.0; LN_X[4] = 20.0
-        LN_Gamma[1] = 1.0; LN_Gamma[2] = 1.0
-        LN_Beta[1] = 0.0; LN_Beta[2] = 0.0
+        LN_X[1] = 2.0
+        LN_X[2] = 4.0
+        LN_X[3] = 10.0
+        LN_X[4] = 20.0
+        LN_Gamma[1] = 1.0
+        LN_Gamma[2] = 1.0
+        LN_Beta[1] = 0.0
+        LN_Beta[2] = 0.0
         LayerNorm(LN_X, LN_Gamma, LN_Beta, LN_Out, 2, 2)
         Print(LN_Out[1])
         Print(LN_Out[2])
@@ -194,8 +213,14 @@ Block Main
         VRes : Array[Float_32, 4]
         Dot : Float_32
     Implements
-        V1[1] = 1.0; V1[2] = 2.0; V1[3] = 3.0; V1[4] = 4.0
-        V2[1] = 10.0; V2[2] = 20.0; V2[3] = 30.0; V2[4] = 40.0
+        V1[1] = 1.0
+        V1[2] = 2.0
+        V1[3] = 3.0
+        V1[4] = 4.0
+        V2[1] = 10.0
+        V2[2] = 20.0
+        V2[3] = 30.0
+        V2[4] = 40.0
 
         Dot = Vector_Dot(V1, V2, 4)
         Print(Dot)
@@ -216,8 +241,14 @@ Block Main
         Print(VRes[1])
         Print(VRes[4])
 
-        PArr[1] = 1.0; PArr[2] = 2.0; PArr[3] = 3.0; PArr[4] = 4.0
-        PArr[5] = 5.0; PArr[6] = 6.0; PArr[7] = 7.0; PArr[8] = 8.0
+        PArr[1] = 1.0
+        PArr[2] = 2.0
+        PArr[3] = 3.0
+        PArr[4] = 4.0
+        PArr[5] = 5.0
+        PArr[6] = 6.0
+        PArr[7] = 7.0
+        PArr[8] = 8.0
         Parallel_For(8, ScaleWorker)
         Print(PArr[1])
         Print(PArr[8])
@@ -252,8 +283,8 @@ Block Init
     Takes
         Idx : Signed_64
     Implements
-        A[Idx] = 0.01 as Float_32
-        B[Idx] = 0.02 as Float_32
+        A[Idx] = 0.01 As Float_32
+        B[Idx] = 0.02 As Float_32
 End Init
 
 Block Main
@@ -262,7 +293,7 @@ Block Main
     Implements
         Parallel_For(262144, Init)
         I = 1
-        Loop while I <= 20
+        Loop While I <= 20
             MatMul(A, B, C, 512, 512, 512)
             I = I + 1
         End Loop

@@ -11,6 +11,8 @@ const path = require('node:path');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const loom = require('./language');
 const { parseCompilerDiagnostics } = require('./diagnostics');
+const { shadowInlineLasm } = require('./lasm-shadow');
+const { makeSafetyReport, scanDiagnostics } = require('./safety-analysis');
 
 const TOKEN_TYPES = ['namespace','type','class','function','parameter','variable','property','keyword','number','string','comment'];
 const documents = new Map();
@@ -23,6 +25,7 @@ const outputBuffer = Buffer.alloc(0);
 let inputBuffer = outputBuffer;
 let workspaces = [];
 let compilerPath = '';
+let lasmCompilerPath = '';
 let includePaths = [];
 let lintRun = 'onType';
 let lintDelay = 500;
@@ -30,6 +33,7 @@ let semantic = { schemaVersion: 1, sources: [], symbols: [], expressions: [] };
 let semanticByPath = new Map();
 let semanticSymbols = new Map();
 let semanticReferences = new Map();
+let workspaceModules = new Set();
 let generation = 0;
 let indexTimer;
 let analysisTimers = new Map();
@@ -111,6 +115,19 @@ function run(command, args, options = {}, requestId, ownerKey) {
   });
 }
 
+function findProjectRoot(file, fallbackRoot) {
+  let dir = path.dirname(file);
+  for (let i = 0; i < 8 && dir; i++) {
+    if (fs.existsSync(path.join(dir, 'config.toml')) || fs.existsSync(path.join(dir, 'loom.toml'))) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return fallbackRoot;
+}
+
 function detectToolchainKind(root) {
   if (root) {
     try {
@@ -135,11 +152,29 @@ function detectToolchainKind(root) {
         if (section === 'toolchain' && (key === 'name' || key === 'toolchain')) selected = entry[2].toLowerCase();
       }
       if (selected === 'rp2040' || target.includes('thumbv6m') || cpu.includes('cortex-m0plus')) return 'rp2040';
+      if (selected === 'uno' || target.includes('avr') || cpu.includes('atmega328')) return 'uno';
+      if (selected === 'esp32' || target.includes('esp') || target.includes('xtensa') || cpu.includes('esp32')) return 'esp32';
       if (selected === 'loom-lasm') return 'loom-lasm';
       if (selected === 'native') return 'native';
     } catch (_) {}
   }
   return 'native';
+}
+
+function findToolchainBspFiles(kind) {
+  if (!process.env.HOME) return [];
+  const targetMap = { uno: 'avr', esp32: 'esp32', rp2040: 'rp2040' };
+  const bspTarget = targetMap[kind];
+  if (!bspTarget) return [];
+  const bspDir = path.join(process.env.HOME, '.loom', 'toolchains', kind, 'sdk', 'targets', bspTarget, 'bsp');
+  try {
+    if (!fs.existsSync(bspDir)) return [];
+    return fs.readdirSync(bspDir)
+      .filter(f => f.endsWith('.loom'))
+      .map(f => path.join(bspDir, f));
+  } catch (_) {
+    return [];
+  }
 }
 
 function findCompiler(root) {
@@ -175,6 +210,34 @@ function findCompiler(root) {
   return 'loomc';
 }
 
+function findLasmCompiler(root) {
+  if (lasmCompilerPath && (lasmCompilerPath.includes('/') || lasmCompilerPath.includes('\\')) && !fs.existsSync(lasmCompilerPath)) lasmCompilerPath = '';
+  if (lasmCompilerPath) return lasmCompilerPath;
+  if (process.env.LOOM_LASM_COMPILER) return process.env.LOOM_LASM_COMPILER;
+  const candidates = [];
+  let current = root;
+  for (let depth = 0; current && depth < 6; depth++) {
+    for (const name of ['loom-lasm', 'loomc-lasm']) {
+      candidates.push(path.join(current, 'bin', name), path.join(current, name));
+      candidates.push(path.join(current, 'loom-lasm', 'bin', name));
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  if (process.env.HOME) {
+    for (const name of ['loom-lasm', 'loomc-lasm']) {
+      candidates.push(path.join(process.env.HOME, '.local', 'bin', name));
+      candidates.push(path.join(process.env.HOME, '.loom', 'toolchains', 'loom-lasm', 'bin', name));
+    }
+  }
+  candidates.push('/usr/local/bin/loom-lasm', '/opt/homebrew/bin/loom-lasm', '/usr/bin/loom-lasm');
+  for (const candidate of candidates) {
+    try { if (fs.statSync(candidate).isFile()) return candidate; } catch (_) {}
+  }
+  return 'loom-lasm';
+}
+
 const EXCLUDED_DIRS = new Set(['.git','.build','build','dist','target','node_modules','vendor','deps','.loom','audit','out','coverage']);
 async function collectSourceFiles(root) {
   const files = [];
@@ -191,6 +254,30 @@ async function collectSourceFiles(root) {
     }
   }
   return files.sort();
+}
+
+async function workspaceSafetyReport() {
+  const roots = workspaces.length ? workspaces : [];
+  const paths = new Set();
+  for (const root of roots) for (const file of await collectSourceFiles(root)) {
+    if (file.toLowerCase().endsWith('.loom')) paths.add(path.resolve(file));
+  }
+  for (const uri of documents.keys()) {
+    const file = pathForUri(uri);
+    if (file && file.toLowerCase().endsWith('.loom')) paths.add(path.resolve(file));
+  }
+  const sources = [], errors = [];
+  for (const file of [...paths].sort()) {
+    const uri = uriForPath(file);
+    const open = documents.get(uri);
+    try {
+      const text = open?.text !== undefined ? open.text : await fsp.readFile(file, 'utf8');
+      sources.push({ file, text });
+    } catch (error) {
+      errors.push({ file, message: `Could not read source: ${error.message}` });
+    }
+  }
+  return makeSafetyReport(sources, errors);
 }
 
 function allWorkspaceFiles() {
@@ -210,7 +297,13 @@ async function createCompilerInputs(root, files, overlayDirty) {
   const sourceOverrides = new Map();
   for (const file of files) {
     const uri = uriForPath(file), opened = documents.get(uri);
+    let text;
     if (overlayDirty && opened && opened.text !== undefined) {
+      text = opened.text;
+    } else if (overlayDirty && file.toLowerCase().endsWith('.loom')) {
+      try { text = await fsp.readFile(file, 'utf8'); } catch (_) {}
+    }
+    if (text !== undefined) {
       // Resolve the owner folder per file so a multi-root workspace does not
       // flatten files from additional roots onto the first root's paths.
       const owner = workspaces.find(folder => file === folder || file.startsWith(folder + path.sep)) || root;
@@ -219,7 +312,8 @@ async function createCompilerInputs(root, files, overlayDirty) {
       const safeRelative = relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) ? relative : path.basename(file);
       const target = path.join(temp, 'overlay', ownerIndex >= 0 ? String(ownerIndex) : 'external', safeRelative);
       await fsp.mkdir(path.dirname(target), { recursive: true });
-      await fsp.writeFile(target, opened.text, 'utf8');
+      const compilerText = file.toLowerCase().endsWith('.loom') ? shadowInlineLasm(text) : text;
+      await fsp.writeFile(target, compilerText, 'utf8');
       inputs.push(target);
       const resolvedTarget = path.resolve(target);
       sourceOverrides.set(resolvedTarget, file);
@@ -227,6 +321,89 @@ async function createCompilerInputs(root, files, overlayDirty) {
     } else inputs.push(file);
   }
   return { temp: rawTemp, inputs, sourceOverrides };
+}
+
+async function importedSourceClosure(root, entryFile, entryText) {
+  const files = new Set([path.resolve(entryFile)]);
+  const candidates = new Set((semantic.sources || [])
+    .map(source => path.resolve(source.path))
+    .filter(file => file.toLowerCase().endsWith('.loom')));
+  for (const workspace of workspaces.length ? workspaces : [root]) {
+    for (const file of await collectSourceFiles(workspace)) {
+      candidates.add(path.resolve(file));
+    }
+  }
+
+  const moduleFiles = new Map();
+  for (const file of candidates) {
+    let text = documents.get(uriForPath(file))?.text;
+    if (text === undefined) {
+      try { text = await fsp.readFile(file, 'utf8'); } catch (_) { continue; }
+    }
+    const declaration = /^\s*(?:Generic\s+)?(?:LASM\s+)?Module\s+([A-Za-z_][A-Za-z0-9_.]*)/im.exec(text);
+    const extension = path.extname(file).toLowerCase();
+    const moduleName = (declaration?.[1] || (extension === '.loom' ? path.basename(file, extension) : '')).toLowerCase();
+    if (!moduleName) continue;
+    const paths = moduleFiles.get(moduleName) || [];
+    paths.push(file);
+    moduleFiles.set(moduleName, paths);
+  }
+
+  const queue = [{ file: path.resolve(entryFile), text: entryText }];
+  const visited = new Set();
+  while (queue.length) {
+    const current = queue.shift();
+    if (visited.has(current.file)) continue;
+    visited.add(current.file);
+    for (const line of current.text.split(/\r?\n/)) {
+      const importMatch = /^\s*Import\s+([A-Za-z_][A-Za-z0-9_.]*)\b/i.exec(line.replace(/#.*/, ''));
+      if (!importMatch) continue;
+      const imported = moduleFiles.get(importMatch[1].toLowerCase());
+      if (!imported?.length) continue;
+      const sameWorkspace = imported.find(candidate =>
+        workspaces.some(folder => (candidate === folder || candidate.startsWith(folder + path.sep)) &&
+          (current.file === folder || current.file.startsWith(folder + path.sep))));
+      const dependency = sameWorkspace || imported[0];
+      if (files.has(dependency)) continue;
+      files.add(dependency);
+      let text = documents.get(uriForPath(dependency))?.text;
+      if (text === undefined) {
+        try { text = await fsp.readFile(dependency, 'utf8'); } catch (_) { continue; }
+      }
+      queue.push({ file: dependency, text });
+    }
+  }
+  return [...files];
+}
+
+async function addLasmModuleBindings(root, workspace, requestId, ownerKey) {
+  const lasmInputs = workspace.inputs.filter(file => path.extname(file).toLowerCase() === '.lasm');
+  if (!lasmInputs.length) return;
+
+  const bindings = [];
+  const bindingDir = path.join(workspace.temp, 'lasm-bindings');
+  await fsp.mkdir(bindingDir, { recursive: true });
+  for (let index = 0; index < lasmInputs.length; index++) {
+    const source = lasmInputs[index];
+    const originalSource = workspace.sourceOverrides.get(path.resolve(source)) || source;
+    const binding = path.join(bindingDir, `${index}-${path.basename(source, path.extname(source))}.loom`);
+    const result = await run(
+      findLasmCompiler(root),
+      ['--emit-loom', binding, source],
+      { cwd: root },
+      requestId,
+      ownerKey
+    );
+    if (result.code !== 0 || !fs.existsSync(binding)) {
+      throw new Error(result.stderr.trim() || result.stdout.trim() || `LASM binding generation failed for '${originalSource}' (exit code ${result.code})`);
+    }
+    bindings.push(binding);
+    workspace.sourceOverrides.set(path.resolve(binding), originalSource);
+    try { workspace.sourceOverrides.set(fs.realpathSync(binding), originalSource); } catch (_) {}
+  }
+
+  workspace.inputs = workspace.inputs.filter(file => path.extname(file).toLowerCase() !== '.lasm');
+  workspace.inputs.push(...bindings);
 }
 
 function compilerArgs(mode, outputPath, inputs, extraDirectories = []) {
@@ -285,13 +462,22 @@ async function reindex(requestId) {
   for (const root of workspaces) files.push(...await collectSourceFiles(root));
   for (const [uri, doc] of documents) {
     const file = pathForUri(uri);
-    if (file && file.endsWith('.loom') && !files.includes(file)) files.push(file);
+    if (file && (file.endsWith('.loom') || file.endsWith('.lasm')) && !files.includes(file)) files.push(file);
   }
   files.sort();
   notify('loom/indexStatus', { status: 'indexing', fileCount: files.length });
-  if (!files.length) {
+  workspaceModules = new Set();
+  const loomFiles = [];
+  for (const file of files) {
+    const text = documents.get(uriForPath(file))?.text ?? await fsp.readFile(file, 'utf8').catch(() => '');
+    const declaration = /^\s*(?:LASM\s+)?Module\s+([A-Za-z_][A-Za-z0-9_.]*)/im.exec(text);
+    if (declaration) workspaceModules.add(declaration[1]);
+    else if (path.extname(file).toLowerCase() === '.loom') workspaceModules.add(path.basename(file, path.extname(file)));
+    if (path.extname(file).toLowerCase() === '.loom') loomFiles.push(file);
+  }
+  if (!loomFiles.length) {
     resetSemantic({ schemaVersion: 1, sources: [], symbols: [], expressions: [] });
-    notify('loom/indexStatus', { status: 'ready', fileCount: 0 });
+    notify('loom/indexStatus', { status: 'ready', fileCount: files.length });
     return;
   }
 
@@ -299,8 +485,8 @@ async function reindex(requestId) {
   const allSymbols = [];
   const allExpressions = [];
 
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
+  for (let i = 0; i < loomFiles.length; i++) {
+    const file = loomFiles[i];
     const uri = uriForPath(file);
     const doc = documents.get(uri);
     let text = doc?.text;
@@ -384,7 +570,7 @@ async function reindex(requestId) {
 
   if (thisGeneration !== generation) return;
   resetSemantic({ schemaVersion: 1, positionEncoding: 'utf-16', sources, symbols: allSymbols, expressions: allExpressions });
-  notify('loom/indexStatus', { status: 'ready', fileCount: sources.length, symbolCount: allSymbols.length, failedFiles: 0 });
+  notify('loom/indexStatus', { status: 'ready', fileCount: files.length, symbolCount: allSymbols.length, failedFiles: 0 });
 }
 
 function scheduleIndex(delay = 650) {
@@ -409,17 +595,18 @@ function setCompilerDiagnostics(ownerUri, items, workspace) {
       if (!sourcePath) {
         try { sourcePath = workspace.sourceOverrides.get(fs.realpathSync(outputPath)); } catch (_) {}
       }
-      if (!sourcePath && workspace.sourceOverrides.size === 1) {
-        sourcePath = workspace.sourceOverrides.values().next().value;
+      if (!sourcePath) {
+        const isKnownInput = workspace.inputs.some(inp => path.resolve(inp) === outputPath);
+        if (!isKnownInput) continue;
+        sourcePath = outputPath;
       }
-      if (!sourcePath) sourcePath = outputPath;
       targetUri = uriForPath(sourcePath);
     }
     if (!grouped.has(targetUri)) grouped.set(targetUri, []);
     const { file, ...diagnostic } = item;
     grouped.get(targetUri).push(diagnostic);
   }
-  const targets = new Set([...previousTargets, ...grouped.keys()]);
+  const targets = new Set([ownerUri, ...previousTargets, ...grouped.keys()]);
   for (const [targetUri, diagnostics] of grouped) {
     if (!compilerDiagnostics.has(targetUri)) compilerDiagnostics.set(targetUri, new Map());
     compilerDiagnostics.get(targetUri).set(ownerUri, diagnostics);
@@ -443,21 +630,34 @@ const checkGenerations = new Map();
 async function checkDocument(uri, requestId) {
   const doc = documents.get(uri), file = pathForUri(uri);
   if (!doc || !file) return;
+  if (file.toLowerCase().endsWith('.lasm')) return checkLasmDocument(uri, requestId);
   const generation = (checkGenerations.get(uri) || 0) + 1;
   checkGenerations.set(uri, generation);
   const root = workspaces.find(folder => file === folder || file.startsWith(folder + path.sep)) || path.dirname(file);
   let workspace;
-  try { workspace = await createCompilerInputs(root, [file], true); }
+  try {
+    const files = await importedSourceClosure(root, file, doc.text);
+    workspace = await createCompilerInputs(root, files, true);
+  }
   catch (_) { return; }
   try {
+    await addLasmModuleBindings(root, workspace, requestId, `check:${uri}`);
+    const projectRoot = findProjectRoot(file, root);
+    const tcKind = detectToolchainKind(projectRoot);
+    const isBaremetal = tcKind === 'uno' || tcKind === 'esp32' || tcKind === 'rp2040';
+    const bspFiles = findToolchainBspFiles(tcKind);
+    const bspFileSet = new Set(bspFiles.map(f => path.resolve(f)));
     const includeFlags = [];
     const dirs = new Set([
+      ...workspace.inputs.map(input => path.dirname(input)),
+      ...bspFiles.map(f => path.dirname(f)),
       ...includePaths,
       path.dirname(file),
-      root,
-      path.join(root, 'src'),
-      ...(semantic.sources || []).map(source => path.dirname(source.path)),
-      path.dirname(workspace.inputs[0])
+      projectRoot,
+      path.join(projectRoot, 'src'),
+      ...(semantic.sources || [])
+        .filter(source => source.path === projectRoot || source.path.startsWith(projectRoot + path.sep))
+        .map(source => path.dirname(source.path))
     ]);
     if (process.env.HOME) {
       const libDir = path.join(process.env.HOME, '.loom', 'libraries');
@@ -481,20 +681,79 @@ async function checkDocument(uri, requestId) {
         includeFlags.push('-I', dir);
       }
     }
-    const result = await run(findCompiler(root), ['--check', workspace.inputs[0], ...includeFlags], { cwd: root }, requestId, `check:${uri}`);
+    const seenNames = new Set();
+    const checkInputs = [];
+    for (const f of [...workspace.inputs, ...bspFiles]) {
+      const base = path.basename(f).toLowerCase();
+      if (seenNames.has(base)) continue;
+      seenNames.add(base);
+      checkInputs.push(f);
+    }
+    const checkArgs = ['--check', ...(isBaremetal ? ['--baremetal'] : []), ...checkInputs, ...includeFlags];
+    const result = await run(findCompiler(projectRoot), checkArgs, { cwd: projectRoot }, requestId, `check:${uri}`);
     if (checkGenerations.get(uri) !== generation) return;
     if (result.code === null) return;
     if (!documents.has(uri) || documents.get(uri).version !== doc.version) return;
-    const items = parseCompilerDiagnostics(`${result.stderr}\n${result.stdout}`, doc.text.split(/\r?\n/).length).map(item => ({
-      severity: item.severity,
-      code: item.code || 'LOOM-COMPILER',
-      message: item.message,
-      file: item.file,
-      range: { start: { line: item.line, character: item.column }, end: { line: item.line, character: item.column + item.length } }
-    }));
+    const items = parseCompilerDiagnostics(`${result.stderr}\n${result.stdout}`)
+      .filter(item => !item.file || !bspFileSet.has(path.resolve(item.file)))
+      .map(item => ({
+        severity: item.severity,
+        code: item.code || 'LOOM-COMPILER',
+        message: item.message,
+        file: item.file,
+        range: { start: { line: item.line, character: item.column }, end: { line: item.line, character: item.column + item.length } }
+      }));
     setCompilerDiagnostics(uri, items, workspace);
   } catch (error) {
     if (error.code !== -32800) notify('window/logMessage', { type: 1, message: `Loom compiler check failed: ${error.message}` });
+  } finally { await fsp.rm(workspace.temp, { recursive: true, force: true }).catch(() => {}); }
+}
+
+function parseLasmDiagnostics(output, file) {
+  const text = output.trim();
+  if (!text) return [];
+  let payload;
+  try { payload = JSON.parse(text); }
+  catch (error) { throw new Error(`LASM checker returned invalid JSON diagnostics: ${error.message}`); }
+  if (!payload || !Array.isArray(payload.diagnostics)) throw new Error('LASM checker JSON did not contain a diagnostics array.');
+  return payload.diagnostics.map(item => {
+    const line = Number(item.line), column = Number(item.column);
+    if (!Number.isInteger(line) || line < 1 || !Number.isInteger(column) || column < 1 || typeof item.message !== 'string') {
+      throw new Error('LASM checker returned a malformed diagnostic.');
+    }
+    const severity = item.severity === 'warning' ? 2 : item.severity === 'information' ? 3 : item.severity === 'hint' ? 4 : 1;
+    const start = { line: line - 1, character: column - 1 };
+    return {
+      file: item.file || file,
+      severity,
+      code: item.code || 'LASM000',
+      message: item.message,
+      range: { start, end: { line: start.line, character: start.character + 1 } }
+    };
+  });
+}
+
+async function checkLasmDocument(uri, requestId) {
+  const doc = documents.get(uri), file = pathForUri(uri);
+  if (!doc || !file) return;
+  const generation = (checkGenerations.get(uri) || 0) + 1;
+  checkGenerations.set(uri, generation);
+  const root = workspaces.find(folder => file === folder || file.startsWith(folder + path.sep)) || path.dirname(file);
+  let workspace;
+  try { workspace = await createCompilerInputs(root, [file], true); }
+  catch (error) {
+    notify('window/logMessage', { type: 1, message: `Unable to prepare LASM diagnostics: ${error.message}` });
+    return;
+  }
+  try {
+    const result = await run(findLasmCompiler(root), ['--check', workspace.inputs[0], '--diagnostic-format=json'], { cwd: root }, requestId, `check:${uri}`);
+    if (checkGenerations.get(uri) !== generation || !documents.has(uri) || documents.get(uri).version !== doc.version) return;
+    const output = result.stderr.trim() || result.stdout.trim();
+    const items = parseLasmDiagnostics(output, workspace.inputs[0]);
+    if (result.code !== 0 && !items.length) throw new Error(output || `checker exited with code ${result.code}`);
+    setCompilerDiagnostics(uri, items, workspace);
+  } catch (error) {
+    if (error.code !== -32800) notify('window/logMessage', { type: 1, message: `LASM checker failed: ${error.message}` });
   } finally { await fsp.rm(workspace.temp, { recursive: true, force: true }).catch(() => {}); }
 }
 
@@ -505,10 +764,14 @@ function removeDocumentState(uri) {
   killActiveChild(`check:${uri}`);
 }
 
-function scheduleDocumentAnalysis(uri) {
+function scheduleDocumentAnalysis(uri, saved = false) {
   clearTimeout(analysisTimers.get(uri));
   const doc = documents.get(uri), version = doc?.version;
-  if (lintRun === 'onSave') { scheduleIndex(500); return; }
+  if (lintRun === 'onSave') {
+    scheduleIndex(500);
+    if (saved && doc) checkDocument(uri).catch(error => notify('window/logMessage', { type: 1, message: error.message }));
+    return;
+  }
   analysisTimers.set(uri, setTimeout(() => {
     analysisTimers.delete(uri);
     if (!doc || documents.get(uri)?.version !== version) return;
@@ -519,8 +782,24 @@ function scheduleDocumentAnalysis(uri) {
 
 function publishDiagnostics(uri) {
   const compilerItems = [...(compilerDiagnostics.get(uri)?.values() || [])].flat();
-  notify('textDocument/publishDiagnostics', { uri, version: documents.get(uri)?.version, diagnostics: compilerItems });
-  notify('loom/diagnosticCount', { uri, count: compilerItems.length });
+  const doc = documents.get(uri);
+  const preCompileItems = (doc && !uri.toLowerCase().endsWith('.lasm'))
+    ? scanDiagnostics(uri, doc.text).map(item => ({
+        range: item.range,
+        severity: item.severity === 'error' ? 1 : item.severity === 'warning' ? 2 : 3,
+        code: item.ruleId,
+        source: 'loom-audit',
+        message: item.message,
+        data: item.fix ? { replacement: item.fix.replacement, title: item.fix.title } : undefined
+      }))
+    : [];
+  const merged = [...compilerItems];
+  for (const pre of preCompileItems) {
+    const dup = merged.some(d => d.range?.start?.line === pre.range.start.line && d.range?.start?.character === pre.range.start.character);
+    if (!dup) merged.push(pre);
+  }
+  notify('textDocument/publishDiagnostics', { uri, version: doc?.version, diagnostics: merged });
+  notify('loom/diagnosticCount', { uri, count: merged.length });
 }
 
 function uriForSourceIndex(index) {
@@ -566,29 +845,199 @@ function currentBlockName(uri, position) {
   return functions.sort((a, b) => (a.containerRange.end.line - a.containerRange.start.line) - (b.containerRange.end.line - b.containerRange.start.line))[0]?.name || '';
 }
 
+function lasmArchitecture(uri) {
+  const file = pathForUri(uri), docText = documents.get(uri)?.text || '';
+  const root = workspaces.find(folder => file && (file === folder || file.startsWith(folder + path.sep))) || (file ? path.dirname(file) : '');
+  let configText = '';
+  if (root) {
+    for (const name of ['config.toml', 'loom.toml']) {
+      try { configText = fs.readFileSync(path.join(root, name), 'utf8'); break; } catch (_) {}
+    }
+  }
+  const text = `${docText}\n${configText}`.replace(/#.*/g, '').toLowerCase();
+  if (/\b(?:arm64|aarch64)\b/.test(text)) return 'arm64';
+  if (/\b(?:thumbv6m|cortex-m0plus|rp2040|arm32|thumb)\b/.test(text)) return 'arm32';
+  if (/\b(?:x86_64|x86-64|amd64)\b/.test(text)) return 'x86_64';
+  if (/\b(?:riscv64|riscv)\b/.test(text)) return 'riscv64';
+  return 'generic';
+}
+
+const LASM_REGISTERS_BY_ARCH = {
+  arm64: /^(?:[XW](?:[0-9]|[12][0-9]|30)|[VQDS][0-9]{1,2}|SP|LR|XZR|WZR)$/,
+  arm32: /^(?:R(?:[0-9]|1[0-5])|SP|LR|FP)$/,
+  x86_64: /^(?:R(?:AX|BX|CX|DX|SI|DI|BP|SP|[89]|1[0-5])|E(?:AX|BX|CX|DX|SI|DI|BP|SP)|(?:AX|BX|CX|DX|SI|DI|BP)|(?:XMM|YMM|ZMM)[0-9]{1,2})$/,
+  riscv64: /^(?:ZERO|RA|GP|TP|FP|A[0-7]|T[0-6]|S(?:[0-9]|1[01]))$/
+};
+const LASM_INSTRUCTIONS_BY_ARCH = {
+  arm64: ['ADD','B','BL','BR','CBNZ','CBZ','CMP','DSB','ISB','LDR','LDRB','MOV','MOVK','MOVZ','RET','STR','STRB','WFI'],
+  arm32: ['ADD','ADDS','B','BL','BX','CMP','LDR','MOV','MOVS','STR','SUBS','WFI'],
+  x86_64: ['ADD','CALL','CMP','JMP','LEA','MFENCE','MOV','POP','PUSH','RET','SUB','SYSCALL'],
+  riscv64: ['ADD','ADDI','BEQ','BNE','ECALL','JAL','LI','LW','RET','SW']
+};
+function lasmRegistersFor(architecture) {
+  const filter = LASM_REGISTERS_BY_ARCH[architecture];
+  return [...loom.LASM_REGISTERS].filter(register => !filter || filter.test(register)).sort();
+}
+
+const bspAnalysisCache = new Map();
+function getBspModuleAnalyses(tcKind) {
+  if (!tcKind || tcKind === 'native' || tcKind === 'loom-lasm') return [];
+  if (bspAnalysisCache.has(tcKind)) return bspAnalysisCache.get(tcKind);
+  const files = findToolchainBspFiles(tcKind);
+  const entries = [];
+  for (const f of files) {
+    try {
+      const text = fs.readFileSync(f, 'utf8');
+      const analysis = loom.analyze(text, uriForPath(f));
+      const modMatch = /^\s*(?:Generic\s+)?(?:LASM\s+)?Module\s+([A-Za-z_][A-Za-z0-9_.]*)/im.exec(text);
+      const moduleName = modMatch ? modMatch[1] : path.basename(f, '.loom');
+      entries.push({ file: f, moduleName, moduleLower: moduleName.toLowerCase(), analysis });
+    } catch (_) {}
+  }
+  bspAnalysisCache.set(tcKind, entries);
+  return entries;
+}
+
+function formatParamCallSnippet(name, params) {
+  if (!params || !params.length) return `${name}()`;
+  const args = params.map((p, idx) => `\${${idx + 1}:${p.name}}`).join(', ');
+  return `${name}(${args})`;
+}
+
+function formatParamDetail(params, result) {
+  const sig = `(${(params || []).map(p => `${p.name} : ${p.type}`).join(', ')})`;
+  return result ? `${sig} -> ${result}` : sig;
+}
+
+const LOOM_COMPLETION_SNIPPETS = [
+  { label: 'Module with Formal_Verification', insertText: 'Module ${1:Main} with Formal_Verification\n\n$0', detail: 'Module header with formal verification' },
+  { label: 'Block (function)', insertText: 'Block ${1:Name}\nTakes\n    ${2:Param} : ${3:Unsigned_16}\nProduces ${4:Unsigned_16}\nDeclares\n    $5\nImplements\n    Give ${6:0}\nEnd ${1:Name}', detail: 'Loom function block' },
+  { label: 'Block (procedure)', insertText: 'Block ${1:Name}\nDeclares\n    $2\nImplements\n    $0\nEnd ${1:Name}', detail: 'Loom procedure block' },
+  { label: 'Proves', insertText: 'Proves\n    Given : ${1:Condition}\n    Guarantees : ${2:Condition}\n$0', detail: 'Formal verification contract section' },
+  { label: 'try ... fallback', insertText: 'try { ${1:Expr} }\nfallback {\n    $0\n}', detail: 'Error handling with fallback block' },
+  { label: 'Ensure { ... }', insertText: 'Ensure { ${1:Cleanup} }', detail: 'Scope-exit cleanup block' },
+  { label: 'If ... End If', insertText: 'If ${1:Condition}\n    $0\nEnd If', detail: 'Conditional block' },
+  { label: 'If ... Else ... End If', insertText: 'If ${1:Condition}\n    $2\nElse\n    $0\nEnd If', detail: 'Conditional with Else' },
+  { label: 'Loop range (1-based)', insertText: 'Loop ${1:Index} in 1 .. ${2:Length}\n    Keep : ${3:Invariant}\n    $0\nEnd Loop', detail: '1-based range loop with optional invariant' },
+  { label: 'Loop while', insertText: 'Loop while (${1:Condition})\n    $0\nEnd Loop', detail: 'While loop' },
+  { label: 'Loop', insertText: 'Loop\n    $0\nEnd Loop', detail: 'Infinite loop' },
+  { label: 'Match ... End Match', insertText: 'Match ${1:Expr}\n    When ${2:0}: $3\n    Default: $0\nEnd Match', detail: 'Pattern match statement' },
+  { label: 'When', insertText: 'When ${1:Pattern}: $0', detail: 'Match arm' },
+  { label: 'Tagged Record', insertText: 'Tagged Record ${1:Name}\n    ${2:Field} : ${3:Unsigned_8}\nEnd ${1:Name}', detail: 'Tagged record declaration' },
+  { label: 'Enum', insertText: 'Enum ${1:Name} : ${2:Unsigned_8}\n    ${3:Variant} = 0\nEnd ${1:Name}', detail: 'Enum declaration' },
+  { label: 'PWM.Pin', insertText: '${1:LED} : PWM.Pin = ${2:9}', detail: 'Declare PWM pin' },
+  { label: 'GPIO.Pin', insertText: '${1:Pin} : GPIO.Pin = ${2:13}', detail: 'Declare GPIO pin' },
+  { label: 'I2C.Port', insertText: '${1:Sensor} : I2C.Port = (${2:18}, ${3:19})', detail: 'Declare I2C port (SDA, SCL)' },
+  { label: 'SPI.Port', insertText: '${1:Display} : SPI.Port = (${2:12}, ${3:11}, ${4:13}, ${5:10})', detail: 'Declare SPI port (MISO, MOSI, SCK, CS)' },
+  { label: 'UART.Port', insertText: '${1:Serial} : UART.Port = (${2:1}, ${3:0})', detail: 'Declare UART port (TX, RX)' }
+];
+
+const BUILTIN_TYPE_METHODS = {
+  File_Handle: [
+    { name: 'Open', detail: 'File_Handle.Open(Path : String, Mode : String) -> Boolean or File_IO_Error', insertText: 'Open(${1:Path}, "${2:r}")' },
+    { name: 'Close', detail: 'File_Handle.Close', insertText: 'Close' },
+    { name: 'Position', detail: 'File_Handle.Position -> Unsigned_64', insertText: 'Position' },
+    { name: 'Read_All', detail: 'File_Handle.Read_All -> Text', insertText: 'Read_All' },
+    { name: 'Read', detail: 'File_Handle.Read(Bytes : Unsigned_64) -> Text', insertText: 'Read(${1:Bytes})' },
+    { name: 'Write', detail: 'File_Handle.Write(Data : String)', insertText: 'Write(${1:Data})' },
+    { name: 'Write_Line', detail: 'File_Handle.Write_Line(Data : String)', insertText: 'Write_Line(${1:Data})' },
+    { name: 'Flush', detail: 'File_Handle.Flush', insertText: 'Flush' },
+    { name: 'Seek', detail: 'File_Handle.Seek(Offset : Unsigned_64)', insertText: 'Seek(${1:Offset})' },
+    { name: 'Truncate', detail: 'File_Handle.Truncate(Size : Unsigned_64)', insertText: 'Truncate(${1:Size})' }
+  ],
+  File: [
+    { name: 'Open', detail: 'File.Open(Path : String, Mode : String)', insertText: 'Open(${1:Path}, "${2:r}")' },
+    { name: 'Close', detail: 'File.Close', insertText: 'Close' },
+    { name: 'Position', detail: 'File.Position -> Unsigned_64', insertText: 'Position' },
+    { name: 'Read_All', detail: 'File.Read_All -> Text', insertText: 'Read_All' },
+    { name: 'Flush', detail: 'File.Flush', insertText: 'Flush' },
+    { name: 'Seek', detail: 'File.Seek(Offset : Unsigned_64)', insertText: 'Seek(${1:Offset})' },
+    { name: 'Truncate', detail: 'File.Truncate(Size : Unsigned_64)', insertText: 'Truncate(${1:Size})' }
+  ],
+  Text: [
+    { name: 'Length', detail: 'Text.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Capacity', detail: 'Text.Capacity -> Unsigned_64', insertText: 'Capacity' },
+    { name: 'Contains', detail: 'Text.Contains(Sub : String) -> Boolean', insertText: 'Contains(${1:Sub})' },
+    { name: 'Index', detail: 'Text.Index(Sub : String) -> Unsigned_64', insertText: 'Index(${1:Sub})' },
+    { name: 'Find', detail: 'Text.Find(Pattern : String) -> Unsigned_64', insertText: 'Find(${1:Pattern})' },
+    { name: 'Substring', detail: 'Text.Substring(Start : Unsigned_64, End : Unsigned_64) -> Text', insertText: 'Substring(${1:1}, ${2:End})' },
+    { name: 'Starts_With', detail: 'Text.Starts_With(Prefix : String) -> Boolean', insertText: 'Starts_With(${1:Prefix})' },
+    { name: 'Ends_With', detail: 'Text.Ends_With(Suffix : String) -> Boolean', insertText: 'Ends_With(${1:Suffix})' },
+    { name: 'Trim', detail: 'Text.Trim -> Text', insertText: 'Trim' },
+    { name: 'Split', detail: 'Text.Split(Delimiter : String) -> Text Vector', insertText: 'Split(${1:Delim})' },
+    { name: 'Clear', detail: 'Text.Clear', insertText: 'Clear' },
+    { name: 'To_String', detail: 'Text.To_String -> String', insertText: 'To_String' }
+  ],
+  String: [
+    { name: 'Length', detail: 'String.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Contains', detail: 'String.Contains(Sub : String) -> Boolean', insertText: 'Contains(${1:Sub})' },
+    { name: 'Index', detail: 'String.Index(Sub : String) -> Unsigned_64', insertText: 'Index(${1:Sub})' },
+    { name: 'Find', detail: 'String.Find(Pattern : String) -> Unsigned_64', insertText: 'Find(${1:Pattern})' },
+    { name: 'Substring', detail: 'String.Substring(Start : Unsigned_64, End : Unsigned_64) -> Text', insertText: 'Substring(${1:1}, ${2:End})' },
+    { name: 'Starts_With', detail: 'String.Starts_With(Prefix : String) -> Boolean', insertText: 'Starts_With(${1:Prefix})' },
+    { name: 'Ends_With', detail: 'String.Ends_With(Suffix : String) -> Boolean', insertText: 'Ends_With(${1:Suffix})' },
+    { name: 'Trim', detail: 'String.Trim -> Text', insertText: 'Trim' },
+    { name: 'Split', detail: 'String.Split(Delimiter : String) -> Text Vector', insertText: 'Split(${1:Delim})' }
+  ],
+  Character: [
+    { name: 'Is_Digit', detail: 'Character.Is_Digit -> Boolean', insertText: 'Is_Digit' },
+    { name: 'Is_Alpha', detail: 'Character.Is_Alpha -> Boolean', insertText: 'Is_Alpha' },
+    { name: 'Is_Alnum', detail: 'Character.Is_Alnum -> Boolean', insertText: 'Is_Alnum' },
+    { name: 'Is_Whitespace', detail: 'Character.Is_Whitespace -> Boolean', insertText: 'Is_Whitespace' }
+  ],
+  Vector: [
+    { name: 'Push', detail: 'Vector.Push(Item)', insertText: 'Push(${1:Item})' },
+    { name: 'Append', detail: 'Vector.Append(Item)', insertText: 'Append(${1:Item})' },
+    { name: 'Pop', detail: 'Vector.Pop -> Element', insertText: 'Pop' },
+    { name: 'Length', detail: 'Vector.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Capacity', detail: 'Vector.Capacity -> Unsigned_64', insertText: 'Capacity' },
+    { name: 'Contains', detail: 'Vector.Contains(Item) -> Boolean', insertText: 'Contains(${1:Item})' },
+    { name: 'Index', detail: 'Vector.Index(Item) -> Unsigned_64', insertText: 'Index(${1:Item})' },
+    { name: 'Index_All', detail: 'Vector.Index_All(Item) -> Unsigned_64 Vector', insertText: 'Index_All(${1:Item})' },
+    { name: 'Clear', detail: 'Vector.Clear', insertText: 'Clear' }
+  ],
+  HMap: [
+    { name: 'Contains', detail: 'HMap.Contains(Key) -> Boolean', insertText: 'Contains(${1:Key})' },
+    { name: 'Remove', detail: 'HMap.Remove(Key)', insertText: 'Remove(${1:Key})' },
+    { name: 'Length', detail: 'HMap.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Clear', detail: 'HMap.Clear', insertText: 'Clear' }
+  ],
+  Array: [
+    { name: 'Length', detail: 'Array.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Contains', detail: 'Array.Contains(Item) -> Boolean', insertText: 'Contains(${1:Item})' },
+    { name: 'Index', detail: 'Array.Index(Item) -> Unsigned_64', insertText: 'Index(${1:Item})' },
+    { name: 'Index_All', detail: 'Array.Index_All(Item) -> Unsigned_64 Vector', insertText: 'Index_All(${1:Item})' }
+  ],
+  Slice: [
+    { name: 'Length', detail: 'Slice.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Contains', detail: 'Slice.Contains(Item) -> Boolean', insertText: 'Contains(${1:Item})' },
+    { name: 'Index', detail: 'Slice.Index(Item) -> Unsigned_64', insertText: 'Index(${1:Item})' },
+    { name: 'Index_All', detail: 'Slice.Index_All(Item) -> Unsigned_64 Vector', insertText: 'Index_All(${1:Item})' }
+  ],
+  String_Builder: [
+    { name: 'Length', detail: 'String_Builder.Length -> Unsigned_64', insertText: 'Length' },
+    { name: 'Append', detail: 'String_Builder.Append(Value : String)', insertText: 'Append(${1:Value})' },
+    { name: 'Clear', detail: 'String_Builder.Clear', insertText: 'Clear' },
+    { name: 'To_String', detail: 'String_Builder.To_String -> String', insertText: 'To_String' }
+  ]
+};
+
 function completion(uri, position) {
   const doc = documents.get(uri); if (!doc) return [];
   const isLasm = uri.toLowerCase().endsWith('.lasm');
   if (isLasm) {
     const items = [];
-    const ARM64_REGS = [
-      'X0','X1','X2','X3','X4','X5','X6','X7','X8','X9','X10','X11','X12','X13','X14','X15',
-      'X16','X17','X18','X19','X20','X21','X22','X23','X24','X25','X26','X27','X28','X29','X30','SP','XZR',
-      'W0','W1','W2','W3','W4','W5','W6','W7','W8','W9','W10','W11','W12','W13','W14','W15',
-      'W16','W17','W18','W19','W20','W21','W22','W23','W24','W25','W26','W27','W28','W29','W30','WZR'
-    ];
-    for (const r of ARM64_REGS) {
-      items.push({ label: r, kind: 6, detail: `ARM64 CPU Register ${r}`, sortText: `2_${r}` });
+    const architecture = lasmArchitecture(uri);
+    for (const r of lasmRegistersFor(architecture)) {
+      items.push({ label: r, kind: 6, detail: `Loom-LASM register ${r}`, sortText: `2_${r}` });
     }
-    const LASM_KEYWORDS = [
-      'Low_Level Block','Architecture ARM64 Export','Architecture ARM64','Registers','Implements',
-      'End','Volatile','Load','Store','Load_Volatile','Store_Volatile','Return','Loop','If','Else','As'
-    ];
-    for (const kw of LASM_KEYWORDS) {
+    for (const instruction of LASM_INSTRUCTIONS_BY_ARCH[architecture] || []) {
+      items.push({ label: instruction, kind: 3, detail: `${architecture} instruction`, sortText: `1_${instruction}` });
+    }
+    for (const kw of loom.LASM_KEYWORDS) {
       items.push({ label: kw, kind: 14, detail: 'Loom-LASM keyword', sortText: `4_${kw}` });
     }
-    const LASM_TYPES = ['Unsigned_64','Unsigned_32','Unsigned_16','Unsigned_8','Signed_64','Signed_32','Signed_16','Signed_8','Pointer'];
-    for (const t of LASM_TYPES) {
+    for (const t of loom.LASM_TYPES) {
       items.push({ label: t, kind: 7, detail: `Loom-LASM type ${t}`, sortText: `3_${t}` });
     }
     const regAliasRegex = /\b([XW][0-9]+|SP)\s+as\s+([A-Za-z0-9_]+)\s*:\s*(?:Volatile\s+)?([A-Za-z0-9_]+)/g;
@@ -605,7 +1054,14 @@ function completion(uri, position) {
     return items;
   }
 
-  const words = new Set([...loom.KEYWORDS, ...loom.BUILTIN_TYPES]);
+  const file = pathForUri(uri);
+  const fallbackRoot = workspaces.find(folder => file && (file === folder || file.startsWith(folder + path.sep))) || (file ? path.dirname(file) : '');
+  const projectRoot = file ? findProjectRoot(file, fallbackRoot) : fallbackRoot;
+  const tcKind = detectToolchainKind(projectRoot);
+  const bspModules = getBspModuleAnalyses(tcKind);
+
+  const linePrefix = (doc.text.split(/\r?\n/)[position.line] || '').slice(0, position.character);
+  const isImport = /^\s*Import\b/i.test(linePrefix);
   const offset = offsetAt(doc.text, position);
   let localAnalysis = null;
   let block = '';
@@ -617,47 +1073,229 @@ function completion(uri, position) {
   const localSymMap = new Map();
   if (localAnalysis) {
     for (const s of localAnalysis.symbols) {
-      words.add(s.name);
-      localSymMap.set(s.name, s);
+      if (!localSymMap.has(s.name) || s.scope === block) localSymMap.set(s.name, s);
     }
   }
 
-  const currentFileIndex = semantic.sources?.find(source => path.resolve(source.path) === pathForUri(uri))?.index;
+  // Context-aware dot-completion: Module.Member or Variable.Method / Variable.Field
+  const dotMatch = /([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/.exec(linePrefix);
+  if (dotMatch) {
+    const qualifier = dotMatch[1];
+    const qualLower = qualifier.toLowerCase();
+    const dotItems = [];
+    const seenDot = new Set();
+
+    // 1) Module dot-completion (BSP + workspace modules)
+    const modEntry = bspModules.find(m => m.moduleLower === qualLower);
+    if (modEntry) {
+      for (const r of modEntry.analysis.records || []) {
+        if (seenDot.has(r.name)) continue;
+        seenDot.add(r.name);
+        dotItems.push({ label: r.name, kind: 7, detail: `${modEntry.moduleName}.${r.name} (Record)`, sortText: `0_${r.name}` });
+      }
+      for (const e of modEntry.analysis.enums || []) {
+        if (seenDot.has(e.name)) continue;
+        seenDot.add(e.name);
+        dotItems.push({ label: e.name, kind: 13, detail: `${modEntry.moduleName}.${e.name} (Enum)`, sortText: `0_${e.name}` });
+      }
+      for (const b of modEntry.analysis.blocks || []) {
+        if (seenDot.has(b.name)) continue;
+        seenDot.add(b.name);
+        dotItems.push({
+          label: b.name,
+          kind: 3,
+          detail: `${modEntry.moduleName}.${b.name}${formatParamDetail(b.params, b.result)}`,
+          insertText: formatParamCallSnippet(b.name, b.params),
+          insertTextFormat: 2,
+          sortText: `1_${b.name}`
+        });
+      }
+      for (const m of BUILTIN_TYPE_METHODS[targetRec] || []) {
+        if (seenDot.has(m.name)) continue;
+        seenDot.add(m.name);
+        dotItems.push({
+          label: m.name,
+          kind: 2,
+          detail: m.detail,
+          insertText: m.insertText,
+          insertTextFormat: 2,
+          sortText: `0_${m.name}`
+        });
+      }
+      if (dotItems.length) return dotItems;
+    }
+
+    // 2) Variable / parameter dot-completion (methods + record fields)
+    const varSym = localSymMap.get(qualifier);
+    if (varSym && varSym.type) {
+      const cleanType = varSym.type.replace(/^Constant\s+/i, '').trim();
+      const parts = cleanType.split('.');
+      const targetMod = parts.length > 1 ? parts[0].toLowerCase() : '';
+      const targetRec = parts[parts.length - 1];
+
+      const searchAnalyses = targetMod
+        ? bspModules.filter(m => m.moduleLower === targetMod).map(m => m.analysis)
+        : [localAnalysis, ...bspModules.map(m => m.analysis)].filter(Boolean);
+
+      for (const ana of searchAnalyses) {
+        for (const b of ana.blocks || []) {
+          const p0 = b.params?.[0];
+          if (!p0) continue;
+          const p0Clean = (p0.type || '').split('.').pop();
+          if (p0.name === 'This' && p0Clean === targetRec) {
+            if (seenDot.has(b.name)) continue;
+            seenDot.add(b.name);
+            const restParams = b.params.slice(1);
+            dotItems.push({
+              label: b.name,
+              kind: 2,
+              detail: `${cleanType}.${b.name}${formatParamDetail(restParams, b.result)}`,
+              insertText: formatParamCallSnippet(b.name, restParams),
+              insertTextFormat: 2,
+              sortText: `0_${b.name}`
+            });
+          }
+        }
+        for (const s of ana.symbols || []) {
+          if (s.kind === 'field' && s.scope === targetRec && !seenDot.has(s.name)) {
+            seenDot.add(s.name);
+            dotItems.push({ label: s.name, kind: 5, detail: `${s.name} : ${s.type}`, sortText: `1_${s.name}` });
+          }
+        }
+      }
+      for (const m of BUILTIN_TYPE_METHODS[targetRec] || []) {
+        if (seenDot.has(m.name)) continue;
+        seenDot.add(m.name);
+        dotItems.push({
+          label: m.name,
+          kind: 2,
+          detail: m.detail,
+          insertText: m.insertText,
+          insertTextFormat: 2,
+          sortText: `0_${m.name}`
+        });
+      }
+      if (dotItems.length) return dotItems;
+    }
+  }
+
+  const items = [];
+  const seen = new Set();
+  const pushItem = item => {
+    if (!item || !item.label || seen.has(item.label)) return;
+    seen.add(item.label);
+    items.push(item);
+  };
+
+  // 1) Local variables, parameters, and constants in scope (highest priority)
+  if (localAnalysis) {
+    for (const s of localAnalysis.symbols) {
+      if ((s.scope === block || s.scope === 'module' || s.scope === 'workspace') &&
+          (s.kind === 'variable' || s.kind === 'parameter' || s.kind === 'constant')) {
+        pushItem({
+          label: s.name,
+          kind: s.kind === 'constant' ? 21 : 6,
+          detail: s.type ? `${s.name} : ${s.type}` : s.kind,
+          sortText: s.scope === block ? `0_${s.name}` : `0z_${s.name}`
+        });
+      }
+    }
+    for (const b of localAnalysis.blocks || []) {
+      pushItem({
+        label: b.name,
+        kind: 3,
+        detail: `${b.name}${formatParamDetail(b.params, b.result)}`,
+        insertText: formatParamCallSnippet(b.name, b.params),
+        insertTextFormat: 2,
+        sortText: `1_${b.name}`
+      });
+    }
+  }
+
+  // 2) Workspace symbols (other files)
+  const currentFileIndex = semantic.sources?.find(source => path.resolve(source.path) === file)?.index;
   for (const symbol of allSymbols()) {
     if ((symbol.sourceIndex === currentFileIndex && (symbol.scope === block || symbol.scope === 'module')) ||
         symbol.kind === 'function' || symbol.kind === 'record' || symbol.kind === 'enum') {
-      words.add(symbol.name);
+      pushItem({
+        label: symbol.name,
+        kind: symbol.kind === 'function' ? 3 : (symbol.kind === 'record' || symbol.kind === 'enum' ? 7 : 6),
+        detail: symbol.type?.name ? `${symbol.name} : ${symbol.type.name}` : `Loom ${symbol.kind}`,
+        sortText: `1z_${symbol.name}`
+      });
     }
   }
 
-  return [...words].map(label => {
-    const localSym = localSymMap.get(label);
-    const symbol = allSymbols().find(item => item.name === label);
-    const keyword = loom.KEYWORDS.has(label);
-    const type = loom.BUILTIN_TYPES.has(label) || localSym?.kind === 'record' || localSym?.kind === 'enum' || symbol?.kind === 'record' || symbol?.kind === 'enum';
-    const kind = keyword ? 14 : type ? 7 : (localSym?.kind === 'function' || symbol?.kind === 'function') ? 3 : (localSym?.kind === 'variable' ? 6 : (localSym?.kind === 'parameter' ? 6 : (localSym?.kind === 'field' || symbol?.kind === 'field' ? 5 : 6)));
-    const detail = localSym?.type ? `${localSym.name} : ${localSym.type}` : symbol?.type?.name || (keyword ? 'Loom keyword' : type ? 'Loom type' : 'Loom symbol');
-    const docText = localSym ? `${localSym.name} : ${localSym.type || localSym.kind}` : (symbol ? `${symbol.name} : ${symbol.type?.name || symbol.kind}` : undefined);
-    const isLocal = localSym && (localSym.scope === block || localSym.scope === 'module');
-    return {
-      label,
-      kind,
-      detail,
-      documentation: docText,
-      sortText: isLocal ? `0_${label}` : keyword ? `4_${label}` : type ? `3_${label}` : `1_${label}`
-    };
-  });
+  // 3) Built-in functions
+  for (const fn of loom.BUILTIN_FUNCTIONS) {
+    pushItem({
+      label: fn,
+      kind: 3,
+      detail: 'Built-in Loom function',
+      insertText: `${fn}($1)`,
+      insertTextFormat: 2,
+      sortText: `2_${fn}`
+    });
+  }
+
+  // 4) BSP & SDK & Workspace Modules (always available, not only after Import)
+  for (const m of bspModules) {
+    pushItem({ label: m.moduleName, kind: 9, detail: `${tcKind.toUpperCase()} BSP module`, sortText: `3_${m.moduleName}` });
+  }
+  for (const modName of [...loom.BUILTIN_MODULES, ...workspaceModules]) {
+    pushItem({ label: modName, kind: 9, detail: isImport ? 'Importable Loom module' : 'Loom module', sortText: `3z_${modName}` });
+  }
+
+  // 5) Types
+  for (const t of loom.BUILTIN_TYPES) {
+    pushItem({ label: t, kind: 7, detail: 'Built-in Loom type', sortText: `4_${t}` });
+  }
+
+  // 6) Pro-grade Loom Snippets
+  if (!isImport) {
+    for (const snip of LOOM_COMPLETION_SNIPPETS) {
+      pushItem({
+        label: snip.label,
+        kind: 15,
+        detail: snip.detail,
+        insertText: snip.insertText,
+        insertTextFormat: 2,
+        sortText: `5_${snip.label}`
+      });
+    }
+  }
+
+  // 7) Keywords
+  for (const kw of loom.KEYWORDS) {
+    pushItem({ label: kw, kind: 14, detail: 'Loom keyword', sortText: `6_${kw}` });
+  }
+
+  return items;
 }
 
 function hover(uri, position) {
   const token = tokenAt(uri, position); if (!token) return null;
+  if (uri.toLowerCase().endsWith('.lasm')) {
+    const architecture = lasmArchitecture(uri);
+    if (loom.LASM_REGISTERS.has(token.value)) {
+      return { contents: { kind: 'markdown', value: `Loom-LASM ${architecture === 'generic' ? '' : `${architecture} `}register \`${token.value}\`.` }, range: tokenRange(token) };
+    }
+    if ((LASM_INSTRUCTIONS_BY_ARCH[architecture] || []).includes(token.value.toUpperCase())) {
+      return { contents: { kind: 'markdown', value: `${architecture} instruction: \`${token.value}\`` }, range: tokenRange(token) };
+    }
+    if (loom.LASM_KEYWORDS.has(token.value)) return { contents: { kind: 'markdown', value: `Loom-LASM keyword: \`${token.value}\`` }, range: tokenRange(token) };
+    if (loom.LASM_TYPES.has(token.value)) return { contents: { kind: 'markdown', value: `Loom-LASM type: \`${token.value}\`` }, range: tokenRange(token) };
+    return null;
+  }
   const symbol = symbolAt(uri, position);
   if (symbol) {
     const content = `**${symbol.name}** : \`${symbol.type?.name || symbol.kind}\`\n\n${symbol.kind} in ${symbol.module || 'this module'}.`;
     return { contents: { kind: 'markdown', value: content }, range: tokenRange(token) };
   }
+  if (loom.BUILTIN_FUNCTIONS.has(token.value)) return { contents: { kind: 'markdown', value: `Built-in Loom function: \`${token.value}\`` }, range: tokenRange(token) };
   if (loom.KEYWORDS.has(token.value)) return { contents: { kind: 'markdown', value: `Loom keyword: \`${token.value}\`` }, range: tokenRange(token) };
   if (loom.BUILTIN_TYPES.has(token.value)) return { contents: { kind: 'markdown', value: `Built-in Loom type: \`${token.value}\`` }, range: tokenRange(token) };
+  if (loom.BUILTIN_MODULES.has(token.value)) return { contents: { kind: 'markdown', value: `Loom SDK module: \`${token.value}\`` }, range: tokenRange(token) };
   return null;
 }
 function tokenRange(token) { return { start: { line: token.line, character: token.character }, end: { line: token.line, character: token.character + token.end - token.start } }; }
@@ -708,6 +1346,7 @@ function signatureHelp(uri, position) {
 
 function semanticTokens(uri) {
   const doc = documents.get(uri); if (!doc) return { data: [] };
+  const isLasm = uri.toLowerCase().endsWith('.lasm');
   const tokens = loom.tokenize(doc.text), symbols = symbolsForDocument(uri), entries = [];
   const symbolRanges = new Map(symbols.map(symbol => [`${symbol.range.start.line}:${symbol.range.start.character}`, symbol]));
   for (let i = 0; i < tokens.length; i++) {
@@ -717,7 +1356,11 @@ function semanticTokens(uri) {
     else if (token.kind === 'string' || token.kind === 'character') type = 'string';
     else if (token.kind === 'identifier') {
       const sym = symbolRanges.get(`${token.line}:${token.character}`);
-      if (sym) type = sym.kind === 'function' || sym.kind === 'externFunction' ? 'function' : sym.kind === 'parameter' ? 'parameter' : sym.kind === 'field' || sym.kind === 'enumMember' ? 'property' : sym.kind === 'record' || sym.kind === 'enum' ? 'class' : 'variable';
+      if (isLasm && loom.LASM_KEYWORDS.has(token.value)) type = 'keyword';
+      else if (isLasm && loom.LASM_TYPES.has(token.value)) type = 'type';
+      else if (isLasm && loom.LASM_REGISTERS.has(token.value)) type = 'variable';
+      else if (sym) type = sym.kind === 'function' || sym.kind === 'externFunction' ? 'function' : sym.kind === 'parameter' ? 'parameter' : sym.kind === 'field' || sym.kind === 'enumMember' ? 'property' : sym.kind === 'record' || sym.kind === 'enum' ? 'class' : 'variable';
+      else if (loom.BUILTIN_FUNCTIONS.has(token.value)) type = 'function';
       else if (loom.KEYWORDS.has(token.value)) type = 'keyword';
       else if (loom.BUILTIN_TYPES.has(token.value)) type = 'type';
       else if (tokens[i + 1]?.value === '(') type = 'function';
@@ -748,7 +1391,67 @@ function semanticTokens(uri) {
 
 function highlights(uri, position) { return references(uri, position, true).map(ref => ({ range: ref.range, kind: 1 })); }
 function codeActions(params) {
-  return (params.context?.diagnostics || []).map(diagnostic => ({ title: 'Explain Loom finding', kind: 'quickfix', diagnostics: [diagnostic], command: { title: 'Explain Loom finding', command: 'loom.explainFinding', arguments: [diagnostic.message] } }));
+  const uri = params.textDocument?.uri || '';
+  const doc = documents.get(uri);
+  if (!doc || uri.toLowerCase().endsWith('.lasm')) return [];
+  const actions = [];
+  for (const diagnostic of params.context?.diagnostics || []) {
+    if (diagnostic.source === 'loom-audit' && diagnostic.data && typeof diagnostic.data.replacement === 'string') {
+      actions.push({
+        title: diagnostic.data.title || 'Apply Loom 2.0 Quick Fix',
+        kind: 'quickfix',
+        diagnostics: [diagnostic],
+        isPreferred: true,
+        edit: { changes: { [uri]: [{ range: diagnostic.range, newText: diagnostic.data.replacement }] } }
+      });
+      continue;
+    }
+    const message = diagnostic.message || '';
+    const lineNumber = diagnostic.range?.start?.line;
+    const lines = doc.text.split(/\r?\n/);
+    if (Number.isInteger(lineNumber) && lineNumber >= 0 && lineNumber < lines.length &&
+        /requires an Unsafe block\b/.test(message) &&
+        /(?:raw pointer (?:Address|Deref)\(\)|volatile MMIO (?:read|write) '[^']+'|Inline assembly 'Asm')/.test(message)) {
+      const line = lines[lineNumber];
+      const match = /^([ \t]*)(.*)$/.exec(line);
+      const indent = match[1], statement = match[2];
+      if (statement.trim() && !/^(?:If|Else|End|Loop|When|Default|Unsafe|Lock|Match|Block|Module)\b/i.test(statement.trim())) {
+        const eol = doc.text.includes('\r\n') ? '\r\n' : '\n';
+        const indentUnit = indent.includes('\t') ? '\t' : '    ';
+        const hasFollowingLine = lineNumber < lines.length - 1;
+        const replacement = `${indent}Unsafe${eol}${indent}${indentUnit}${statement}${eol}${indent}End Unsafe${hasFollowingLine ? eol : ''}`;
+        const end = hasFollowingLine ? { line: lineNumber + 1, character: 0 } : { line: lineNumber, character: line.length };
+        actions.push({
+          title: 'Wrap operation in Unsafe block',
+          kind: 'quickfix',
+          diagnostics: [diagnostic],
+          isPreferred: true,
+          edit: { changes: { [uri]: [{ range: { start: { line: lineNumber, character: 0 }, end }, newText: replacement }] } }
+        });
+      }
+    }
+
+    const missingEnd = /expected ['"]End (If|Loop|Unsafe|Lock|Match)['"]/.exec(message);
+    if (missingEnd && Number.isInteger(lineNumber)) {
+      let lastNonEmpty = lines.length - 1;
+      while (lastNonEmpty >= 0 && !lines[lastNonEmpty].trim()) lastNonEmpty--;
+      if (lineNumber >= lastNonEmpty) {
+        const eol = doc.text.includes('\r\n') ? '\r\n' : '\n';
+        const trailingNewline = doc.text.endsWith('\n');
+        const position = trailingNewline
+          ? { line: lines.length - 1, character: 0 }
+          : { line: lines.length - 1, character: lines[lines.length - 1].length };
+        actions.push({
+          title: `Insert End ${missingEnd[1]}`,
+          kind: 'quickfix',
+          diagnostics: [diagnostic],
+          isPreferred: true,
+          edit: { changes: { [uri]: [{ range: { start: position, end: position }, newText: `${trailingNewline ? '' : eol}End ${missingEnd[1]}${trailingNewline ? eol : ''}` }] } }
+        });
+      }
+    }
+  }
+  return actions;
 }
 
 function dispatch(message) {
@@ -789,7 +1492,7 @@ function handleNotification(method, params) {
   if (method === 'textDocument/didSave') {
     const uri = params.textDocument.uri;
     if (params.text !== undefined && documents.has(uri)) documents.get(uri).text = params.text;
-    scheduleDocumentAnalysis(uri); return;
+    scheduleDocumentAnalysis(uri, true); return;
   }
   if (method === 'textDocument/didClose') {
     const uri = params.textDocument.uri; documents.delete(uri); removeDocumentState(uri);
@@ -809,6 +1512,83 @@ function handleNotification(method, params) {
   if (method === 'loom/refreshIndex') { scheduleIndex(0); return; }
 }
 
+function stripStringsAndComments(line) {
+  let out = '';
+  let inQuote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuote) {
+      if (ch === '\\') { i++; continue; }
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === '\'') { inQuote = ch; continue; }
+    if (ch === '#') break;
+    out += ch;
+  }
+  return out;
+}
+
+function formatDocument(uri, options) {
+  const doc = documents.get(uri);
+  if (!doc) return [];
+  const eol = doc.text.includes('\r\n') ? '\r\n' : '\n';
+  const tabSize = Math.max(1, Number(options?.tabSize) || 4);
+  const indentUnit = options?.insertSpaces === false ? '\t' : ' '.repeat(tabSize);
+  const lines = doc.text.split(/\r?\n/);
+  const formatted = [];
+  let indentLevel = 0;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      formatted.push('');
+      continue;
+    }
+    const code = stripStringsAndComments(trimmed).trim();
+    const leadingCloseMatch = /^(\}+)/.exec(code);
+    const leadingCloses = leadingCloseMatch ? leadingCloseMatch[1].length : 0;
+    if (leadingCloses > 0) {
+      indentLevel = Math.max(0, indentLevel - leadingCloses);
+    }
+
+    let lineIndent = indentLevel;
+    if (leadingCloses === 0) {
+      if (/^End\b/.test(code)) {
+        indentLevel = Math.max(0, indentLevel - 1);
+        lineIndent = indentLevel;
+      } else if (/^(Takes|Produces|Declares|Proves|Implements|Register|Registers)\b/.test(code)) {
+        lineIndent = Math.max(0, indentLevel - 1);
+      } else if (/^(Else(?:\s+If)?|When|when|Default|default)\b/.test(code)) {
+        lineIndent = Math.max(0, indentLevel - 1);
+      }
+    }
+
+    formatted.push(indentUnit.repeat(lineIndent) + trimmed);
+
+    const restCode = leadingCloses > 0 ? code.slice(leadingCloses) : code;
+    let braceDelta = 0;
+    for (const ch of restCode) {
+      if (ch === '{') braceDelta++;
+      else if (ch === '}') braceDelta--;
+    }
+    if (braceDelta !== 0) {
+      indentLevel = Math.max(0, indentLevel + braceDelta);
+    } else if (!code.includes('{') && /^(Block|Record|Enum|Test|If|Loop|Match|Unsafe|Lock|Interrupt|Ghost|Ensure|Generic\s+Record|Generic\s+Enum|Big_Endian\s+Packed\s+Record|Little_Endian\s+Packed\s+Record|Packed\s+Record|Tagged\s+Record)\b/.test(code)) {
+      indentLevel++;
+    }
+  }
+
+  const newText = formatted.join(eol);
+  if (newText === doc.text) return [];
+  const lastLine = lines.length - 1;
+  const lastChar = lines[lastLine].length;
+  return [{
+    range: { start: { line: 0, character: 0 }, end: { line: lastLine, character: lastChar } },
+    newText
+  }];
+}
+
 function applyChange(text, range, inserted) {
   const start = offsetAt(text, range.start), end = offsetAt(text, range.end);
   return text.slice(0, start) + inserted + text.slice(end);
@@ -817,21 +1597,23 @@ function applyChange(text, range, inserted) {
 async function handleRequest(method, params, requestId) {
   if (method === 'initialize') {
     compilerPath = params.initializationOptions?.compilerPath || '';
+    lasmCompilerPath = params.initializationOptions?.lasmCompilerPath || '';
     includePaths = params.initializationOptions?.includePaths || [];
     lintRun = params.initializationOptions?.lintRun === 'onSave' ? 'onSave' : 'onType';
     lintDelay = Math.max(100, Math.min(5000, Number(params.initializationOptions?.lintDelay) || 500));
     workspaces = (params.workspaceFolders || []).map(folder => pathForUri(folder.uri)).filter(Boolean);
     if (!workspaces.length && params.rootUri) { const root = pathForUri(params.rootUri); if (root) workspaces = [root]; }
-    return { serverInfo: { name: 'Loom Language Server', version: '1.5.5' }, capabilities: {
+    return { serverInfo: { name: 'Loom Language Server', version: '1.7.0' }, capabilities: {
       textDocumentSync: 1,
       hoverProvider: true, completionProvider: { resolveProvider: false, triggerCharacters: ['.',':','[','(',' ','"'] }, signatureHelpProvider: { triggerCharacters: ['(',','] },
       definitionProvider: true, referencesProvider: true, renameProvider: { prepareProvider: true }, documentSymbolProvider: true,
       workspaceSymbolProvider: true, semanticTokensProvider: { legend: { tokenTypes: TOKEN_TYPES, tokenModifiers: ['declaration'] }, full: true },
-      codeActionProvider: { codeActionKinds: ['quickfix'] }, documentHighlightProvider: true,
+      codeActionProvider: { codeActionKinds: ['quickfix'] }, documentHighlightProvider: true, documentFormattingProvider: true,
       workspace: { workspaceFolders: { supported: true, changeNotifications: true } }
     } };
   }
   if (method === 'shutdown') { shuttingDown = true; return null; }
+  if (method === 'loom/safetyReport') return workspaceSafetyReport();
   if (method === 'textDocument/hover') return hover(params.textDocument.uri, params.position);
   if (method === 'textDocument/completion') return { isIncomplete: false, items: completion(params.textDocument.uri, params.position) };
   if (method === 'textDocument/signatureHelp') return signatureHelp(params.textDocument.uri, params.position);
@@ -847,6 +1629,7 @@ async function handleRequest(method, params, requestId) {
   if (method === 'textDocument/semanticTokens/full') return semanticTokens(params.textDocument.uri);
   if (method === 'textDocument/codeAction') return codeActions(params);
   if (method === 'textDocument/documentHighlight') return highlights(params.textDocument.uri, params.position);
+  if (method === 'textDocument/formatting') return formatDocument(params.textDocument.uri, params.options);
   if (method === 'workspace/executeCommand') {
     if (params.command === 'loom.refreshIndex') { scheduleIndex(0); return null; }
     return null;
@@ -860,4 +1643,4 @@ async function handleRequest(method, params, requestId) {
 process.on('uncaughtException', error => notify('window/logMessage', { type: 1, message: `Loom server error: ${error.message}` }));
 process.on('unhandledRejection', error => notify('window/logMessage', { type: 1, message: `Loom server error: ${error?.message || error}` }));
 
-module.exports = { parseCompilerDiagnostics, semanticTokens, uriForPath, pathForUri };
+module.exports = { parseCompilerDiagnostics, parseLasmDiagnostics, semanticTokens, formatDocument, uriForPath, pathForUri };

@@ -1,582 +1,551 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Learn Loom · Complete Tutorials</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter lessons…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html">Getting started</a><a href="learn.html" class="on">Learn Loom</a><a class="sub" href="#l1">1 · Program structure</a><a class="sub" href="#l2">2 · Primitive data types</a><a class="sub" href="#l3">3 · Operators</a><a class="sub" href="#l4">4 · Conditionals & match</a><a class="sub" href="#l5">5 · Loops (all 4 forms)</a><a class="sub" href="#l6">6 · Procedures (blocks)</a><a class="sub" href="#l7">7 · Giving blocks & tuples</a><a class="sub" href="#l7-concise">7.1 · Omitting sections & concise syntax</a><a class="sub" href="#l8">8 · Records</a><a class="sub" href="#l9">9 · Records with Drop</a><a class="sub" href="#l10">10 · Collections</a><a class="sub" href="#l11">11 · Pointers</a><a class="sub" href="#l12">12 · Dynamic allocation</a><a class="sub" href="#l13">13 · Tasks & multithreading</a><a class="sub" href="#l14">14 · High-concurrency Spawn / Join</a><a class="sub" href="#l15">15 · Error handling</a><a class="sub" href="#l16">16 · Embedded RP2040 & Bare-Metal</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Learn Loom</h1><p class="lead">A complete, beginner-friendly tour of the Loom systems programming language. Every lesson is an executable, standalone program.</p>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Learn Loom (12 Complete Lessons) · Loomverse</title>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
 
-<h2 id="l1">1 · Program Structure & Hello, World</h2>
-<p>Every Loom source file begins with a <code>Module</code> declaration naming the module. Program execution begins at <code>Block Main</code>. Statements are written inside an <code>Implements</code> block, and every block closes with <code>End Name</code>. The <code>Print</code> built-in writes text followed by a newline to standard output. Characters following <code>#</code> are comments.</p>
+<header class="site-header">
+  <div class="header-left">
+    <a class="brand" href="index.html">
+      <img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">
+      Loomverse
+      <span class="brand-ver">v1.7.0</span>
+    </a>
+    <nav class="header-nav" aria-label="Top navigation">
+      <a href="index.html">Overview</a>
+      <a class="active" href="learn.html">Tutorials</a>
+      <a href="native.html">Native</a>
+      <a href="esp32.html">ESP32</a>
+      <a href="uno.html">UNO</a>
+      <a href="rp2040.html">Pico</a>
+      <a href="lasm.html">LASM</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+  <div class="header-actions">
+    <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <button id="menu-btn" class="menu-btn" type="button" aria-label="Toggle sidebar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      Menu
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="side" aria-label="Documentation">
+    <input id="side-search" class="side-search" type="search" placeholder="Filter pages…" aria-label="Filter pages">
+    <div class="nav-group">
+      <p class="nav-label">Start here</p>
+      <a class="nav-link" href="index.html">Overview &amp; Workspaces</a>
+      <a class="nav-link" href="start.html">Quick Start</a>
+      <a class="nav-link active" aria-current="page" href="learn.html">Complete Tutorials (12 Lessons)</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Targets &amp; Toolchains</p>
+      <a class="nav-link" href="native.html">Loom Native (Desktop &amp; Server)</a>
+      <a class="nav-link" href="esp32.html">Loom-ESP (ESP32)</a>
+      <a class="nav-link" href="uno.html">Loom-UNO (Arduino AVR)</a>
+      <a class="nav-link" href="rp2040.html">Loom-Pico (RP2040)</a>
+      <a class="nav-link" href="lasm.html">Loom-LASM &amp; Inline Assembly</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Reference</p>
+      <a class="nav-link" href="reference.html">Grammar, Syntax &amp; Style</a>
+      <a class="nav-link" href="internals.html">Compiler &amp; Verifiers</a>
+    </div>
+  </nav>
+
+  <div class="main-wrap">
+    <main id="main" class="article-col">
+      <span class="eyebrow">Hands-On Curriculum</span>
+      <h1>Learn Loom: Complete 12-Lesson Guide</h1>
+      <p class="lead">Every feature in Loom explained from first principles with working, compiler-checked examples. Start at Lesson 1 if you are new to systems programming, or jump directly to the topic you need.</p>
+
+      <section id="lesson-1" tabindex="-1">
+        <h2>Lesson 1: Program Structure, Blocks &amp; Output</h2>
+        <p>Every Loom file begins with <code>Module &lt;Name&gt;</code>. Code lives inside named <code>Block</code>s, and execution starts at <code>Block Main</code>. Inside any block, sections always appear in a fixed, readable order: <code>Takes</code> (parameters), <code>Produces</code> (return type), <code>Declares</code> (local variables), and <code>Implements</code> (statements). If a section is empty, leave it out.</p>
 <pre><code class="l">Module Main
 
-Block Main
+Block Greet Takes
+    User : String
+    Count : Unsigned_16
 Implements
-    Print("Hello, Loom!")   # Standard output print
-End Main</code></pre>
-
-<h2 id="l2">2 · Primitive Data Types & Variables</h2>
-<p>Loom provides explicit, fixed-width numeric and scalar types. Variables are declared inside the <code>Declares</code> section of a block. Uninitialized variables are automatically zero-initialized, or you can provide an initial value. Loom disallows silent implicit conversions; converting between types is written explicitly with <code>as</code>.</p>
-<table>
-<tr><th>Type</th><th>Bit Width</th><th>Example Literals</th></tr>
-<tr><td><code>Signed_8, 16, 32, 64</code></td><td>8 to 64 bits</td><td><code>42</code>, <code>-100</code>, <code>100_000</code></td></tr>
-<tr><td><code>Unsigned_8, 16, 32, 64</code></td><td>8 to 64 bits</td><td><code>0xFF</code>, <code>0b1010</code>, <code>255</code></td></tr>
-<tr><td><code>Float_32, Float_64</code></td><td>32 or 64 bits</td><td><code>3.14159</code>, <code>-0.5</code></td></tr>
-<tr><td><code>Boolean</code></td><td>1 bit</td><td><code>True</code>, <code>False</code></td></tr>
-<tr><td><code>Character</code></td><td>32-bit Unicode</td><td><code>'A'</code>, <code>'\n'</code>, <code>'é'</code></td></tr>
-<tr><td><code>String</code></td><td>UTF-8 text</td><td><code>"Hello &lt;Name&gt;"</code></td></tr>
-</table>
-<p>Strings support inline interpolation via <code>&lt;Expr&gt;</code>, including optional formatting flags like <code>&lt;Value:.2f&gt;</code> (two decimal places) or <code>&lt;Hex:04X&gt;</code> (4-digit uppercase hexadecimal).</p>
-<pre><code class="l">Module Main
+    Print("Welcome, &lt;User&gt;! Attempt #&lt;Count:03d&gt;")
+End Greet
 
 Block Main
 Declares
-    Age : Signed_32 = 25
-    Count : Unsigned_64 = 1000
-    Price : Float_64 = 19.99
-    Active : Boolean = True
-    Grade : Character = 'A'
-    Name : String = "Loom"
+    Version : Unsigned_8 = 7
 Implements
-    Print("&lt;Name&gt;: Age &lt;Age&gt;, Price $&lt;Price:.2f&gt;, Grade &lt;Grade&gt;, Active=&lt;Active&gt;")
+    Greet("Ada", 1)
+    Print_Line("Loom 1.&lt;Version&gt; ready.")
 End Main</code></pre>
+        <p>Use angle brackets <code>&lt;Expr&gt;</code> inside strings for interpolation, optionally adding a format specifier after a colon such as <code>&lt;Count:03d&gt;</code> or <code>&lt;Addr:08x&gt;</code>. Both <code>Print</code> and <code>Print_Line</code> write to standard output followed by a newline.</p>
+      </section>
 
-<h2 id="l3">3 · Operators & Expressions</h2>
-<p>Loom supports a full set of arithmetic, bitwise, comparison, and logical operators. Integer arithmetic is automatically safety-checked against overflow.</p>
-<table>
-<tr><th>Category</th><th>Operators</th></tr>
-<tr><td>Arithmetic</td><td><code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>Mod</code>, <code>pow</code></td></tr>
-<tr><td>Bitwise</td><td><code>&amp;</code> (AND), <code>|</code> (OR), <code>^</code> (XOR), <code>~</code> (NOT), <code>LSL</code>, <code>LSR</code></td></tr>
-<tr><td>Comparison</td><td><code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td></tr>
-<tr><td>Logical</td><td><code>And</code>, <code>Or</code>, <code>Not</code></td></tr>
-<tr><td>Compound</td><td><code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code>, <code>&amp;=</code>, <code>|=</code></td></tr>
-</table>
+      <section id="lesson-2" tabindex="-1">
+        <h2>Lesson 2: Fixed-Width Types, Constants &amp; Checked Arithmetic</h2>
+        <p>In C, <code>int</code> and <code>long</code> change size between 8-bit AVR, 32-bit ARM, and 64-bit x86. In Loom, every number has an explicit bit width and signedness:</p>
+        <ul>
+          <li><strong>Signed integers</strong>: <code>Signed_8</code>, <code>Signed_16</code>, <code>Signed_32</code>, <code>Signed_64</code></li>
+          <li><strong>Unsigned integers</strong>: <code>Unsigned_8</code>, <code>Unsigned_16</code>, <code>Unsigned_32</code>, <code>Unsigned_64</code></li>
+          <li><strong>Floating-point</strong>: <code>Float_32</code> (single precision), <code>Float_64</code> (double precision)</li>
+          <li><strong>Booleans &amp; text</strong>: <code>Boolean</code> (<code>True</code>/<code>False</code>), <code>Character</code> (UTF-32 scalar), <code>String</code> (read-only view)</li>
+          <li><strong>Ranged integers</strong>: constrain values at compile time and runtime with <code>Signed_32 Range 0 .. 100</code>.</li>
+        </ul>
+        <p>Integer arithmetic is checked by default: if the analyzer cannot prove an expression fits in the target width, it warns or inserts a trap. When wraparound is intentional (ring buffers, hashes, timers), wrap the expression in <code>Wrapping(...)</code>. Type conversions are always explicit using <code>as</code>, <code>Cast[T](x)</code>, or <code>T(x)</code>.</p>
 <pre><code class="l">Module Main
+
+Block Global
+Declares
+    MAX_SAMPLES : Constant Unsigned_16 = 1_024
+End Global
 
 Block Main
 Declares
-    A : Signed_32 = 14
-    B : Signed_32 = 4
-    BitA : Unsigned_32 = 0b0011
-    BitB : Unsigned_32 = 0b0101
+    Mask    : Unsigned_8 = 0b1111_0000
+    Hex_Val : Unsigned_16 = 0xCAFE
+    Counter : Unsigned_8 = 250
+    Ratio   : Float_64 = 0.0
+    Percent : Signed_32 Range 0 .. 100 = 75
 Implements
-    Print(A + B)       # 18
-    Print(A - B)       # 10
-    Print(A * B)       # 56
-    Print(A / B)       # 3
-    Print(A Mod B)     # 2
-    Print(BitA &amp; BitB)  # 1
-    Print(BitA | BitB)  # 7
-    Print(BitA ^ BitB)  # 6
-    Print(BitA LSL 2)  # 12
+    Counter = Wrapping(Counter + 10)
+    Ratio = (Mask As Float_64) / 255.0
+    Print("Max=&lt;MAX_SAMPLES&gt;, Counter=&lt;Counter&gt;, Hex=&lt;Hex_Val:04x&gt;, Pct=&lt;Percent&gt;")
 End Main</code></pre>
+      </section>
 
-<h2 id="l4">4 · Conditionals & Pattern Matching</h2>
-<p>Branches are evaluated using <code>If</code>, <code>Else If</code>, and <code>Else</code> blocks, concluding with <code>End If</code>. For multi-way branching, Loom provides <code>Match</code>, which matches discrete values or closed ranges (<code>Low .. High</code>) with an optional <code>Default</code> fallback branch.</p>
+      <section id="lesson-3" tabindex="-1">
+        <h2>Lesson 3: Conditionals, Loops &amp; Bounded WCET</h2>
+        <p>Conditionals use lowercase <code>if</code>, <code>else if</code>, and <code>else</code>, closing with <code>End if</code>. Logical operators are written in plain English: <code>And</code>, <code>Or</code>, <code>Not</code>.</p>
+        <p>Loom has a single loop keyword—<code>Loop</code>—covering infinite loops, <code>Loop while</code>, <code>Loop until</code>, and collection/range loops. On real-time and embedded systems, attach <code>max N</code> so the compiler computes an exact Worst-Case Execution Time (WCET) instead of flagging an unbounded loop.</p>
 <pre><code class="l">Module Main
 
-Block Main
+Block Sum_Bounded Takes
+    Limit : Unsigned_32
+Produces Unsigned_32
 Declares
-    Score : Signed_32 = 85
+    Total : Unsigned_32 = 0
+    I     : Unsigned_32 = 1
 Implements
-    If Score &gt;= 90
-        Print("Grade: A")
-    Else If Score &gt;= 80
-        Print("Grade: B")
-    Else
-        Print("Grade: C")
-    End If
+    Loop While (I &lt;= Limit) Max 10
+        If I == 5
+            I = Wrapping(I + 1)
+            Skip
+        Else If I &gt; 8
+            Exit
+        Else
+            Total = Wrapping(Total + I)
+        End If
+        I = Wrapping(I + 1)
+    End Loop
 
-    Match Score
-        When 90 .. 100:
-            Print("Outstanding")
-        When 80 .. 89:
-            Print("Great work")
+    Loop J In 1 .. 3
+        Total = Wrapping(Total + (J As Unsigned_32))
+    End Loop
+    Give Total
+End Sum_Bounded
+
+Block Main
+Implements
+    Print("Sum = &lt;Sum_Bounded(10)&gt;")
+End Main</code></pre>
+      </section>
+
+      <section id="lesson-4" tabindex="-1">
+        <h2>Lesson 4: Pattern Matching &amp; Destructuring</h2>
+        <p><code>Match</code> inspects integers, enums, ranges (<code>1 .. 9</code>), tuples, and records. You can attach boolean guards with <code>where</code> and must provide a <code>Default:</code> arm so no case is silently missed.</p>
+<pre><code class="l">Module Main
+
+Block Classify Takes
+    Code : Signed_32
+    Retry : Boolean
+Implements
+    Match Code
+        When 200:
+            Print("OK")
+        When 400 .. 499 Where Code == 404:
+            Print("Not Found")
+        When 500 .. 599 Where Retry:
+            Print("Transient server error, retrying")
         Default:
-            Print("Keep going")
+            Print("Status &lt;Code&gt;")
     End Match
-End Main</code></pre>
-
-<h2 id="l5">5 · Loops & Iteration (All 4 Forms)</h2>
-<p>Loom provides four distinct looping mechanisms for every iteration scenario.</p>
-
-<h3>5.1 Infinite Loop with Exit and Skip</h3>
-<p>An unconditional loop that runs until <code>Exit</code> is called. <code>Skip</code> skips the rest of the current iteration and jumps to the next cycle.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    I : Signed_32 = 0
-Implements
-    Loop
-        I += 1
-        If I == 2
-            Skip       # Skips printing 2
-        End If
-        If I &gt; 4
-            Exit       # Terminates the loop
-        End If
-        Print(I)
-    End Loop
-End Main</code></pre>
-
-<h3>5.2 While Loop (Loop while)</h3>
-<p>Tests a condition at the top of the loop and executes as long as the condition evaluates to <code>True</code>.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Count : Signed_32 = 1
-Implements
-    Loop while Count &lt;= 3
-        Print(Count)
-        Count += 1
-    End Loop
-End Main</code></pre>
-
-<h3>5.3 Until Loop (Loop until)</h3>
-<p>Executes as long as the condition evaluates to <code>False</code>, terminating as soon as the condition becomes <code>True</code>.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Step : Signed_32 = 1
-Implements
-    Loop until Step &gt; 3
-        Print(Step)
-        Step += 1
-    End Loop
-End Main</code></pre>
-
-<h3>5.4 For-In Loop (Ranges & Collections)</h3>
-<p>Iterates cleanly over numeric ranges (<code>1 .. N</code>) or collection elements with value binding or index-value pair binding (<code>Loop Idx, Val in Arr</code>).</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Arr : Signed_32 Array[3] = {10, 20, 30}
-Implements
-    # Range iteration
-    Loop N in 1 .. 3
-        Print(N)
-    End Loop
-
-    # Collection element and index iteration
-    Loop Idx, Val in Arr
-        Print("Item &lt;Idx&gt;: &lt;Val&gt;")
-    End Loop
-End Main</code></pre>
-
-<h2 id="l6">6 · Procedures (Blocks)</h2>
-<p>Functions without a return value are procedural blocks. Parameters are declared following the <code>Takes</code> keyword. Parameter types are strictly enforced.</p>
-<pre><code class="l">Module Main
-
-Block Greet
-Takes
-    Name : String
-    Times : Signed_32
-Declares
-    I : Signed_32 = 0
-Implements
-    Loop while I &lt; Times
-        Print("Welcome, &lt;Name&gt;!")
-        I += 1
-    End Loop
-End Greet
+End Classify
 
 Block Main
 Implements
-    Greet("Loom Developer", 2)
+    Classify(404, False)
+    Classify(503, True)
 End Main</code></pre>
+      </section>
 
-<h2 id="l7">7 · Giving Blocks & Multiple Returns (Tuples)</h2>
-<p>Blocks that produce a return value declare <code>Produces &lt;Type&gt;</code> and return results via the <code>Give</code> keyword. Loom also supports lightweight tuples for multiple return values with destructuring assignment.</p>
+      <section id="lesson-5" tabindex="-1">
+        <h2>Lesson 5: Blocks, Error Handling, Closures &amp; Generics</h2>
+        <p>Blocks that return values use <code>Produces T</code> and <code>Give</code>. When a block can fail, declare <code>Produces T or Err_Type</code>. Callers propagate errors automatically with <code>try</code> or handle them inline with <code>.On_Error(Panic)</code>, <code>.On_Error(Ignore)</code>, or <code>.On_Error(Propagate)</code>.</p>
+        <p>You can also pass functions as values using <code>Block_Pointer(T1, T2)</code>, write inline closures <code>(X : Signed_32) =&gt; X * 2</code>, and write generic blocks <code>Block Swap[T]</code> with optional <code>Requires</code> constraints.</p>
 <pre><code class="l">Module Main
 
-Block MinMax
-Takes
+Enum Div_Err : Unsigned_8
+    By_Zero = 1
+End Div_Err
+
+Block Safe_Div Takes
     A : Signed_32
     B : Signed_32
-Produces (Signed_32, Signed_32)
-Implements
-    If A &lt;= B
-        Give (A, B)
-    Else
-        Give (B, A)
-    End If
-End MinMax
-
-Block Main
-Declares
-    Lo : Signed_32
-    Hi : Signed_32
-Implements
-    Lo, Hi = MinMax(42, 17)   # Tuple unpacking assignment
-    Print("Low: &lt;Lo&gt;")
-    Print("High: &lt;Hi&gt;")
-End Main</code></pre>
-
-<h3 id="l7-concise">7.1 · Omitting Empty Sections & Concise Giving Blocks</h3>
-<p>To reduce boilerplate, Loom allows you to completely omit empty sections:</p>
-<ul>
-<li><b>Omit <code>Takes</code>:</b> When a procedure or function takes no parameters.</li>
-<li><b>Omit <code>Declares</code>:</b> When a block declares no local variables.</li>
-<li><b>Omit <code>Produces</code>:</b> When a block returns no value (procedural blocks).</li>
-<li><b>Omit <code>Implements</code> and <code>Give</code>:</b> Single-expression giving blocks can write their return expression directly on the <code>Produces</code> line, completely omitting <code>Implements</code> and <code>Give</code>:</li>
-</ul>
-<pre><code class="l">Block Double
-Takes
-    Num : Signed_32
-Produces Num * 2
-End Double</code></pre>
-<p>The following example shows how omitting <code>Takes</code>, <code>Declares</code>, <code>Implements</code>, and <code>Produces</code> keeps Loom code clean and minimal:</p>
-<pre><code class="l">Module Main
-
-# 1. Omits Takes, Declares, and Produces (simple void procedure)
-Block Greet Implements
-    Print("Welcome to Loom!")
-End Greet
-
-# 2. Concise Giving Block: Omits Declares, Implements, and Give
-Block Double
-Takes
-    Num : Signed_32
-Produces Num * 2
-End Double
-
-# 3. Omits Declares: Takes arguments and gives a result directly
-Block Add
-Takes
-    A : Signed_32
-    B : Signed_32
-Produces Signed_32
-Implements
-    Give A + B
-End Add
-
-# 4. Omits Takes and Produces: Entry point with Declares and Implements
-Block Main Declares
-    Value : Signed_32 = 21
-Implements
-    Greet()
-    Print("Double: &lt;Double(Value)&gt;")
-    Print("Sum: &lt;Add(10, 32)&gt;")
-End Main</code></pre>
-
-<h2 id="l8">8 · Records & Data Structures</h2>
-<p>A <code>Record</code> defines a custom composite data type with named, typed fields. Records are value types copied on assignment. You can instantiate records field-by-field or using structured record literals <code>RecordName{ Field: Val }</code>.</p>
-<pre><code class="l">Module Main
-
-Record Point
-    X : Signed_32
-    Y : Signed_32
-End Point
-
-Block Main
-Declares
-    P : Point
-    Origin : Point
-Implements
-    P.X = 10
-    P.Y = 25
-    Origin = Point{ X: 0, Y: 0 }
-    Print("Point: (&lt;P.X&gt;, &lt;P.Y&gt;)")
-    Print("Origin: (&lt;Origin.X&gt;, &lt;Origin.Y&gt;)")
-End Main</code></pre>
-
-<h2 id="l9">9 · Records with Drop (RAII Destructors)</h2>
-<p>Loom supports deterministic resource management without a garbage collector. By defining an optional <code>Drop</code> block inside a <code>Record</code>, the compiler guarantees that the cleanup code executes automatically whenever the record variable goes out of scope &mdash; including early block exits.</p>
-<pre><code class="l">Module Main
-
-Record SafeBuffer
-    Ptr : Signed_32 Pointer
-Drop
-    If Ptr != Null
-        Release(Ptr)
-        Print("SafeBuffer released automatically")
-    End If
-End SafeBuffer
-
-Block ProcessBuffer
-Declares
-    Buf : SafeBuffer
-Implements
-    Buf.Ptr = Allocate(16)
-    Print("Processing data inside buffer")
-    # Buf is dropped and freed here automatically!
-End ProcessBuffer
-
-Block Main
-Implements
-    ProcessBuffer()
-End Main</code></pre>
-
-<h2 id="l10">10 · Collection Types</h2>
-<p>Loom provides a comprehensive suite of collection types tailored for systems development. All collections use 1-based indexing.</p>
-
-<h3>10.1 Fixed Arrays (T Array[N])</h3>
-<p>Stack-allocated fixed-size buffers with compile-time bounds and a <code>.Length</code> property.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Arr : Signed_32 Array[4] = {5, 10, 15, 20}
-Implements
-    Arr[1] = 99
-    Print(Arr[1])
-    Print(Arr.Length)
-End Main</code></pre>
-
-<h3>10.2 Slices (T Slice)</h3>
-<p>Non-owning views into continuous memory. Slices can be created from arrays or vectors using range notation <code>Arr[Start .. End]</code>.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Arr : Signed_32 Array[5] = {10, 20, 30, 40, 50}
-    Part : Signed_32 Slice
-Implements
-    Part = Arr[2 .. 4]   # Elements 2, 3, and 4
-    Print(Part[1])       # 20
-    Print(Part.Length)   # 3
-End Main</code></pre>
-
-<h3>10.3 Dynamic Vectors (T Vector)</h3>
-<p>Growable heap-allocated arrays. Append elements dynamically with <code>.Push(item)</code>.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Vec : Signed_32 Vector[0]
-Implements
-    Vec.Push(100)
-    Vec.Push(200)
-    Print(Vec[1])        # 100
-    Print(Vec.Length)    # 2
-End Main</code></pre>
-
-<h3>10.4 Dynamic Text (Text)</h3>
-<p>Mutable string buffers supporting fast dynamic concatenation via <code>+=</code>.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Txt : Text
-Implements
-    Txt += "Loom "
-    Txt += "Language"
-    Print(Txt)           # Loom Language
-    Print(Txt.Length)    # 13
-End Main</code></pre>
-
-<h3>10.5 Hash Maps (HMap[K : V])</h3>
-<p>Fast associative open-addressing hash table supporting typed keys and values.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Scores : HMap[String : Signed_32]
-Implements
-    Scores["Alice"] = 95
-    Scores["Bob"] = 88
-    Print(Scores["Alice"])
-    Print(Scores.Length)
-End Main</code></pre>
-
-<h2 id="l11">11 · Pointers & Memory Addresses</h2>
-<p>Loom provides raw pointer capabilities for systems programming. Obtain addresses using <code>Address(Variable)</code>, dereference with <code>Deref(Ptr)</code>, or index into memory with <code>Ptr[Index]</code>. Unassigned pointers are equal to <code>Null</code>.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Num : Signed_32 = 100
-    Ptr : Signed_32 Pointer
-Implements
-    Ptr = Address(Num)
-    Print(Deref(Ptr))   # Reads 100
-    Ptr[1] = 250        # Mutates Num directly
-    Print(Num)          # Prints 250
-End Main</code></pre>
-
-<h2 id="l12">12 · Dynamic Memory Allocation</h2>
-<p>Manual heap memory management is explicit through <code>Allocate(count)</code>, <code>Resize(ptr, count)</code>, and <code>Release(ptr)</code>. Pair allocations with an <code>Ensure { ... }</code> block to guarantee cleanup when the enclosing block terminates.</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    Memory : Signed_32 Pointer
-Implements
-    Memory = Allocate(8)
-    Ensure {
-        Release(Memory)
-        Print("Memory cleaned up")
-    }
-    Memory[1] = 1234
-    Print(Memory[1])
-End Main</code></pre>
-
-<h2 id="l13">13 · Tasks & Multithreading</h2>
-<p>Concurrency is built directly into Loom. The <code>Spawn</code> keyword launches a function asynchronously on an OS thread pool, returning a typed <code>Task_Handle</code>. Calling <code>Join</code> halts until the task finishes and returns the produced value.</p>
-<pre><code class="l">Module Main
-
-Block ComputeWorker
-Takes
-    Base : Signed_32
-Produces Signed_32
-Implements
-    Give Base * 2
-End ComputeWorker
-
-Block Main
-Declares
-    Handle : Signed_32 Task_Handle
-    Answer : Signed_32
-Implements
-    Handle = Spawn ComputeWorker(21)
-    Answer = Join Handle
-    Print(Answer)       # 42
-End Main</code></pre>
-
-<h2 id="l14">14 · High-Concurrency Tasks (Spawn / Join)</h2>
-<p>Loom unifies asynchronous and parallel execution on a single high-throughput <code>Spawn</code> / <code>Join</code> worker pool with deadlock-free work-helping. Spawned tasks return a <code>T Task_Handle</code> and are awaited with <code>Join</code>.</p>
-<pre><code class="l">Module Main
-
-Block FetchWorker
-Takes
-    Value : Signed_32
-Produces Signed_32
-Declares
-    Result : Signed_32
-Implements
-    Result = Value * 10
-    Give Result
-End FetchWorker
-
-Block Main
-Declares
-    Handle : Signed_32 Task_Handle
-    Result : Signed_32
-Implements
-    Handle = Spawn FetchWorker(5)
-    Result = Join Handle
-    Print(Result)       # 50
-End Main</code></pre>
-
-<h2 id="l15">15 · Error Handling & Modules</h2>
-<p>Functions that may fail declare error unions with <code>Produces Type or ErrorEnum</code>. Inside functions that produce errors, <code>try</code> unwraps the value or immediately returns the error. Multi-file projects organize code using <code>Module</code>, <code>Import</code>, and <code>use</code>.</p>
-<pre><code class="l">Module Main
-
-Enum MathError : Signed_32
-    DivZero = 1
-End MathError
-
-Block Divide
-Takes
-    A : Signed_32
-    B : Signed_32
-Produces Signed_32 or MathError
+Produces Signed_32 or Div_Err
 Implements
     If B == 0
-        Give MathError.DivZero
+        Give Div_Err.By_Zero
     End If
     Give A / B
-End Divide
+End Safe_Div
 
-Block Calculate
-Produces Signed_32 or MathError
+Block Pipeline Takes
+    V : Signed_32
+Produces Signed_32 or Div_Err
 Declares
-    Val : Signed_32
+    Q : Signed_32
 Implements
-    Val = try Divide(100, 4)
-    Give Val + 5
-End Calculate
+    Q = Try Safe_Div(100, V)
+    Give Q + 1
+End Pipeline
 
 Block Main
 Declares
-    Res : Signed_32 or MathError
+    Res : Signed_32 or Div_Err
 Implements
-    Res = Calculate()
-    Print("Calculation finished successfully")
+    Res = Pipeline(4)
+    Print(Res)
 End Main</code></pre>
+      </section>
 
-<h2 id="l16">16 · Embedded RP2040 & Bare-Metal Hardware</h2>
-<p>Loom provides a dedicated bare-metal toolchain for microcontroller platforms such as the Raspberry Pi Pico (RP2040). There is no operating system overhead: execution starts directly from the second-stage bootloader and runs in Thumbv6-M machine code. Core hardware modules such as <code>Gpio</code>, <code>Time</code>, <code>Usb_Cdc</code>, and <code>Sync</code> are built directly into the standard library with zero imports required.</p>
-
-<h3>16.1 Hardware GPIO & USB-CDC Serial</h3>
-<p>Microcontroller pins are managed via <code>Gpio</code> with clean dot notation. Pins are initialized with <code>Pin.Init_Output()</code>, driven with <code>Pin.Write(State)</code>, <code>Pin.High()</code>, <code>Pin.Low()</code>, or toggled via <code>Pin.Toggle()</code>. High-speed serial text transmission without external UART adapters is achieved with <code>Usb_Cdc</code> and the native <code>Print</code> built-in:</p>
+      <section id="lesson-6" tabindex="-1">
+        <h2>Lesson 6: 1-Based Arrays, Slices &amp; Sub-Slicing</h2>
+        <p>Every array, slice, vector, and string in Loom uses <strong>1-based indexing</strong>. An <code>Array[4]</code> has elements at indices <code>1, 2, 3, 4</code>. Accessing index <code>0</code> or <code>5</code> traps at runtime (or fails at compile time if the index is constant).</p>
+        <p>Create a non-owning view over contiguous memory with <code>Slice(Address(Arr[1]), Arr.Length)</code>, or extract a sub-slice with <code>Arr[2 .. 4]</code>.</p>
 <pre><code class="l">Module Main
 
-Block Main
+Block Sum_Slice Takes
+    Items : Signed_32 Slice
+Produces Signed_32
 Declares
-    LED : Gpio.Pin = 25
-    Usb : Usb_Cdc.Serial
-    Tick : Unsigned_32 = 0
+    Total : Signed_32 = 0
 Implements
-    LED.Init_Output()
-    Usb.Init()
-    Time.Sleep_MS(500)
-    Print("Raspberry Pi Pico initialized!\n")
-
-    Loop
-        LED.Toggle()
-        Tick = Tick + 1
-        If Usb.Is_Configured()
-            Print("Blink tick=<Tick>\n")
-        End If
-        Time.Sleep_MS(500)
+    Loop V In Items
+        Total = Total + V
     End Loop
-End Main</code></pre>
-
-<h3>16.2 Programmable I/O (PIO) DSL</h3>
-<p>The RP2040 includes two PIO blocks with four independent state machines each. Loom includes a dedicated DSL for PIO assembly that lowers directly into 16-bit state-machine instructions:</p>
-<pre><code class="l">Pio_Program SquareWave
-    Implements
-        .Wrap_Target
-        Set Pins, 1 [1]
-        Set Pins, 0 [1]
-        .Wrap
-End Pio_Program
-
-Block RunPio
-Declares
-    Sm : Pio.State_Machine
-Implements
-    try Sm.Init(SquareWave_Program(), Gpio.Pin_16, 1, 1000000)
-    Sm.Enable()
-End RunPio</code></pre>
-
-<h3>16.3 Dual-Core Multicore Execution</h3>
-<p>RP2040 features two ARM Cortex-M0+ cores. Spawn tasks onto an available core with <code>Spawn</code>, or pin them explicitly with <code>on Core_0</code> / <code>on Core_1</code>:</p>
-<pre><code class="l">Module Main
-
-Block Compute Takes
-    X : Unsigned_32
-Produces Unsigned_32
-Implements
-    Give X * 2
-End Compute
+    Give Total
+End Sum_Slice
 
 Block Main
 Declares
-    T   : Task_Handle[Unsigned_32]
-    Res : Unsigned_32
+    Arr : Signed_32 Array[4] = {10, 20, 30, 40}
+    Sub : Signed_32 Slice
 Implements
-    T = Spawn Compute(21) on Core_1
-    Res = Join T
-    Print("Core 1 result: &lt;Res&gt;\n")
+    Sub = Arr[2 .. 4]
+    Print("First=&lt;Arr[1]&gt;, Slice sum=&lt;Sum_Slice(Sub)&gt;")
 End Main</code></pre>
+      </section>
 
-<div class="pn"><a href="start.html"><small>Previous</small>Getting started</a><a href="reference.html" style="text-align:right"><small>Next</small>Language reference</a></div></article></main><script>
-const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Big_Endian|Little_Endian|Align|Volatile|Wrapping|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow|Drop)\b/g;
-const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type)\b/g;
-document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
-const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-while(m=re.exec(s)){let x=m[0],e=E(x);
-if(m[1])o.push('<span class="c">'+e+'</span>');
-else if(m[2])o.push('<span class="s">'+e+'</span>');
-else if(m[3])o.push('<span class="n">'+e+'</span>');
-else if(m[4]){if(x.match(K))o.push('<span class="k">'+e+'</span>');
-else if(x.match(T))o.push('<span class="t">'+e+'</span>');
-else o.push(e);}else o.push(e);}
-el.innerHTML=o.join('');
-let b=document.createElement('button');b.className='cp';b.textContent='Copy';
-b.onclick=()=>{navigator.clipboard.writeText(s);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};
-el.parentNode.appendChild(b);});
-let q=document.getElementById('q');
-if(q){q.oninput=()=>{let v=q.value.toLowerCase();document.querySelectorAll('.side a.sub').forEach(a=>{a.style.display=a.textContent.toLowerCase().includes(v)?'block':'none'})};}
-let mb=document.getElementById('mb');if(mb)mb.onclick=()=>document.body.classList.toggle('o');
-</script></body></html>
+      <section id="lesson-7" tabindex="-1">
+        <h2>Lesson 7: Records, Packed Layouts, Tagged Inheritance &amp; Enums</h2>
+        <p><code>Record</code> defines product types. Add <code>Packed Record ... Align N</code> or <code>Big_Endian</code>/<code>Little_Endian</code> for network headers and hardware registers. Use <code>Tagged Record</code> with <code>Inherits</code> for single-inheritance polymorphism and virtual method dispatch.</p>
+<pre><code class="l">Module Main
+
+Big_Endian Packed Record Packet_Header Align 1
+    Version : Unsigned_8
+    Length  : Unsigned_16
+End Packet_Header
+
+Tagged Record Shape
+    X : Float_64
+End Shape
+
+Tagged Record Circle Inherits Shape
+    Radius : Float_64
+End Circle
+
+Block Describe Takes
+    S : Shape Pointer
+Implements
+    Print("Shape at X=&lt;Deref(S).X&gt;")
+End Describe
+
+Block Main
+Declares
+    H : Packet_Header = Packet_Header{ Version: 1, Length: 64 }
+    C : Circle = Circle{ X: 2.5, Radius: 5.0 }
+Implements
+    Print("Header v&lt;H.Version&gt;, len=&lt;H.Length&gt;")
+    Describe(Address(C))
+End Main</code></pre>
+      </section>
+
+      <section id="lesson-8" tabindex="-1">
+        <h2>Lesson 8: Memory, Collections, RAII &amp; Borrow Safety</h2>
+        <p>On Native targets, Loom provides growable <code>Text[N]</code>, <code>Vector[N]</code>, <code>HMap[K, V]</code>, reference-counted <code>Smt_Pointer[T]</code>, and manual heap allocations (<code>Allocate</code>, <code>Resize</code>, <code>Release</code>). Use <code>Ensure { ... }</code> for deterministic LIFO cleanup, <code>Drop</code> blocks on records, and explicit <code>Move</code> / <code>Copy</code> / <code>Borrow</code> / <code>Unique</code> ownership annotations.</p>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    Items : Signed_32 Vector[8]
+    Buf   : Unsigned_8 Pointer = Allocate(64)
+    Dict  : HMap[String : Signed_32]
+Implements
+    Ensure { Release(Buf) }
+    Items.Push(10)
+    Items.Push(20)
+    Dict["alpha"] = 42
+    Print("Vec[1]=&lt;Items[1]&gt;, Contains 20=&lt;Items.Contains(20)&gt;, alpha=&lt;Dict[\"alpha\"]&gt;")
+End Main</code></pre>
+      </section>
+
+      <section id="lesson-9" tabindex="-1">
+        <h2>Lesson 9: File I/O with Dot Notation</h2>
+        <p>File operations use clean dot notation on a <code>File_Handle</code> variable: <code>File.Open(path, mode)</code>, <code>File.Write(...)</code>, <code>File.Write_Line(...)</code>, and <code>File.Close()</code>. Pair <code>File.Open</code> with <code>Ensure { File.Close() }</code> so descriptors never leak on early returns.</p>
+<pre><code class="l">Module Main
+
+Block Main
+Declares
+    File : File_Handle
+Implements
+    File.Open("/tmp/loom_lesson9.txt", "w")
+    Ensure { File.Close() }
+    File.Write("Loom ")
+    File.Write_Line("File I/O works!")
+    Print("Wrote /tmp/loom_lesson9.txt")
+End Main</code></pre>
+      </section>
+
+      <section id="lesson-10" tabindex="-1">
+        <h2>Lesson 10: Concurrency, Channels &amp; Scoped <code>Lock { ... }</code></h2>
+        <p>Spawn concurrent tasks with <code>Spawn</code> and await results with <code>Join</code> (or <code>Join T Within 100</code> for a timeout). Synchronize shared state using <code>Mutex</code> with braced <code>Lock M { ... }</code> blocks, lock-free <code>Atomic[T]</code>, or typed <code>Channel[T]</code>s. Remember: <code>End</code> is reserved strictly for <code>Block</code>, <code>Loop</code>, and <code>if</code>.</p>
+<pre><code class="l">Module Main
+
+Block Worker Takes
+    Id : Signed_32
+Produces Signed_32
+Implements
+    Give Id * 10
+End Worker
+
+Block Main
+Declares
+    T1     : Signed_32 Task_Handle
+    T2     : Signed_32 Task_Handle
+    M      : Mutex
+    Shared : Signed_32 = 0
+Implements
+    T1 = Spawn Worker(3)
+    T2 = Spawn Worker(4)
+    Lock M {
+        Shared = Shared + (Join T1) + (Join T2)
+    }
+    Print("Shared = &lt;Shared&gt;")
+End Main</code></pre>
+      </section>
+
+      <section id="lesson-11" tabindex="-1">
+        <h2>Lesson 11: <code>Unsafe { ... }</code>, <code>Volatile</code> &amp; Inline <code>LASM { ... }</code></h2>
+        <p>Isolate raw pointer writes inside braced <code>Unsafe { ... }</code> regions. Mark memory-mapped hardware registers as <code>Volatile</code> variables or entire <code>Volatile Block</code>s so the optimizer preserves every load and store. When you need exact CPU instructions, embed multi-line assembly with <code>LASM { ... }</code>—any enclosing variable referenced by name is bound automatically.</p>
+<pre><code class="l">Module Main
+
+Volatile Block Write_Reg Takes
+    Reg_Addr : Unsigned_64
+    Val      : Unsigned_32
+Declares
+    Ptr : Volatile Unsigned_32 Pointer
+Implements
+    Unsafe {
+        Ptr = Cast[Unsigned_32 Pointer](Reg_Addr)
+        Deref(Ptr) = Val
+    }
+End Write_Reg
+
+Block Main
+Implements
+    Print("Volatile MMIO block ready")
+End Main</code></pre>
+      </section>
+
+      <section id="lesson-12" tabindex="-1">
+        <h2>Lesson 12: <code>Unit</code> Algebra, <code>Secret T</code>, <code>Comptime</code>, <code>No_Alloc</code> &amp; Sanitizers</h2>
+        <p>Loom includes compile-time verifiers that eliminate entire classes of bugs before linking:</p>
+        <ul>
+          <li><strong><code>Unit</code> dimensional types</strong>: <code>Unit Meter : Float_64</code> and <code>Unit Second : Float_64</code> track dimensions through <code>*</code> and <code>/</code> at zero runtime cost.</li>
+          <li><strong><code>Secret T</code> taint tracking</strong>: Prevents cryptographic secrets from leaking to <code>Print</code>, <code>Write</code>, or UART unless explicitly unwrapped with <code>Declassify(...)</code>. Wipe keys from memory with volatile <code>Zeroize(Key)</code>.</li>
+          <li><strong><code>Comptime</code></strong>: Evaluates constant expressions during compilation.</li>
+          <li><strong><code>No_Alloc</code> / <code>No_Panic</code></strong>: Verifies the entire transitive call graph never allocates on the heap or calls panic traps.</li>
+          <li><strong>Debugging &amp; Sanitizers</strong>: Build with <code>-g --sanitize=address,undefined,leak</code> on Native or <code>--sanitize=stack,bounds,overflow</code> on bare-metal targets.</li>
+        </ul>
+<pre><code class="l">Module Main
+
+Unit Meter : Float_64
+Unit Second : Float_64
+
+No_Alloc No_Panic Block Compute_Speed Takes
+    Dist : Meter
+    Time : Second
+Produces Float_64
+Implements
+    Give (Dist / Time) As Float_64
+End Compute_Speed
+
+Block Main
+Produces Signed_32
+Declares
+    D   : Meter = 100.0
+    T   : Second = 10.0
+    Key : Secret Unsigned_32 = 0xDEADBEEF
+    Pub : Unsigned_32
+    LUT : Unsigned_32 = Comptime(16 * 1024)
+Implements
+    Pub = Declassify(Key)
+    Zeroize(Key)
+    If (Compute_Speed(D, T) &gt; 5.0) and (LUT == 16384) and (Pub == 0xDEADBEEF)
+        Print("All safety checks verified!")
+        Give 0
+    End If
+    Give 1
+End Main</code></pre>
+      </section>
+
+      <div class="pager">
+        <a href="index.html">
+          <small>Previous</small>
+          <span>Overview &amp; Workspaces</span>
+        </a>
+        <a href="native.html" style="text-align:right">
+          <small>Next</small>
+          <span>Loom Native</span>
+        </a>
+      </div>
+    </main>
+
+    <aside class="toc-col" aria-label="On this page">
+      <div class="toc-sticky">
+        <p class="toc-title">On this page</p>
+        <a href="#lesson-1">1. Blocks &amp; output</a>
+        <a href="#lesson-2">2. Types &amp; wrapping</a>
+        <a href="#lesson-3">3. if, loops &amp; WCET</a>
+        <a href="#lesson-4">4. Pattern matching</a>
+        <a href="#lesson-5">5. Errors &amp; generics</a>
+        <a href="#lesson-6">6. 1-based arrays &amp; slices</a>
+        <a href="#lesson-7">7. Records, Tagged &amp; Enums</a>
+        <a href="#lesson-8">8. Memory &amp; RAII</a>
+        <a href="#lesson-9">9. File dot-notation</a>
+        <a href="#lesson-10">10. Concurrency &amp; Lock{}</a>
+        <a href="#lesson-11">11. Unsafe, Volatile, LASM</a>
+        <a href="#lesson-12">12. Unit, Secret, Comptime</a>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('loom-docs-theme');
+  if (saved === 'dark' || saved === 'light') root.setAttribute('data-theme', saved);
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const syncBtn = () => {
+      const dark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      themeBtn.setAttribute('aria-pressed', String(dark));
+    };
+    syncBtn();
+    themeBtn.addEventListener('click', () => {
+      const isDark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      const next = isDark ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('loom-docs-theme', next);
+      syncBtn();
+    });
+  }
+  const menuBtn = document.getElementById('menu-btn');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+  }
+  const searchInput = document.getElementById('side-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      document.querySelectorAll('.side a.nav-link').forEach((a) => {
+        a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  }
+  const KW = /\b(Module|Import|Use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|While|Until|In|Min|Max|Exit|Skip|Match|When|Where|Ensure|Record|Enum|Unit|Constant|Address|Deref|Cast|As|Try|Fallback|With|and|or|not|AND|OR|NOT|XOR|Mod|LSL|LSR|Print|Print_Line|Write|Write_Line|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|Unsafe|Lock|Interrupt|Secret|Declassify|Zeroize|Comptime|Requires|No_Alloc|No_Panic|LASM|Pio_Program|Pio_Interrupt|Periodic|Drop|Move|Copy|Borrow|Unique|Wrapping|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Channel|Mutex|Atomic|Future|Smt_Pointer|Block_Pointer|Task_Handle|Low_Level|Architecture|Register|Preserve|Section|Naked|Export|Raw|OffsetOf|SizeOf|SysReg|CSR|Fence)\b/g;
+  const TY = /\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|File_Handle|No_Type)\b/g;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  document.querySelectorAll('code.l, code.lasm').forEach((el) => {
+    const src = el.textContent;
+    const re = /(\/\/.*|#.*)|("(?:[^"\\]|\\.)*")|(\b0[xX][0-9A-Fa-f_]+\b|\b0[bB][01_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(src))) {
+      const txt = m[0], e = esc(txt);
+      if (m[1]) out.push('<span class="tok-c">' + e + '</span>');
+      else if (m[2]) out.push('<span class="tok-s">' + e + '</span>');
+      else if (m[3]) out.push('<span class="tok-n">' + e + '</span>');
+      else if (m[4]) {
+        KW.lastIndex = 0; TY.lastIndex = 0;
+        if (KW.test(txt)) out.push('<span class="tok-k">' + e + '</span>');
+        else if (TY.test(txt)) out.push('<span class="tok-t">' + e + '</span>');
+        else out.push(e);
+      } else out.push(e);
+    }
+    el.innerHTML = out.join('');
+  });
+  document.querySelectorAll('pre').forEach((pre) => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.addEventListener('click', () => {
+      const code = pre.querySelector('code');
+      navigator.clipboard.writeText((code ? code.innerText : pre.innerText).trimEnd());
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+    pre.appendChild(btn);
+  });
+  const tocLinks = document.querySelectorAll('.toc-sticky a');
+  if (tocLinks.length) {
+    if (CSS.supports('scroll-target-group: auto')) {
+      const sync = () => {
+        const cur = document.querySelector('.toc-sticky a:target-current');
+        tocLinks.forEach((l) => l.setAttribute('aria-current', l === cur ? 'true' : 'false'));
+      };
+      sync();
+      document.addEventListener('scrollend', sync);
+    } else {
+      const sections = Array.from(tocLinks).map((l) => document.getElementById(l.getAttribute('href').slice(1))).filter(Boolean);
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = entry.target.id;
+            tocLinks.forEach((l) => {
+              const active = l.getAttribute('href') === '#' + id;
+              l.classList.toggle('target-current', active);
+              l.setAttribute('aria-current', String(active));
+            });
+          }
+        });
+      }, { rootMargin: '-25% 0px -65% 0px', threshold: 0 });
+      sections.forEach((s) => obs.observe(s));
+    }
+  }
+})();
+</script>
+</body>
+</html>

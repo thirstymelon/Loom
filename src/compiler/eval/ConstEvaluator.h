@@ -449,13 +449,13 @@ public:
                 auto idxVal = evalExpr(*e.right, env, depth + 1, steps);
                 if (baseVal.isKnown() && idxVal.isKnown()) {
                     int64_t idx = idxVal.signedVal();
-                    if (baseVal.kind == ConstKind::Array && idx >= 1 && static_cast<size_t>(idx) <= baseVal.elements.size()) {
-                        return baseVal.elements[static_cast<size_t>(idx - 1)];
+                    if (baseVal.kind == ConstKind::Array && idx >= 0 && static_cast<size_t>(idx) < baseVal.elements.size()) {
+                        return baseVal.elements[static_cast<size_t>(idx)];
                     }
                     const auto stringEnd = baseVal.kind == ConstKind::String ? baseVal.strVal.find('\0') : std::string::npos;
                     const std::size_t visibleStringLength = stringEnd == std::string::npos ? baseVal.strVal.size() : stringEnd;
-                    if (baseVal.kind == ConstKind::String && idx >= 1 && static_cast<size_t>(idx) <= visibleStringLength) {
-                        return ConstVal::makeInt(static_cast<unsigned char>(baseVal.strVal[static_cast<size_t>(idx - 1)]),
+                    if (baseVal.kind == ConstKind::String && idx >= 0 && static_cast<size_t>(idx) < visibleStringLength) {
+                        return ConstVal::makeInt(static_cast<unsigned char>(baseVal.strVal[static_cast<size_t>(idx)]),
                                                  false, Type::unsignedInt(8));
                     }
                 }

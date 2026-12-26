@@ -23,6 +23,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include "../verify/ProofRegistry.h"
+#include "../verify/FlowAnalyzer.h"
+#include "../verify/VCGen.h"
 #include <vector>
 
 #ifndef _WIN32
@@ -61,7 +64,7 @@ inline bool isMathIntrinsic(const std::string& name) {
            name == "Pow";
 }
 inline bool isFileIntrinsic(const std::string& name) {
-    return name == "Open_File" || name == "Read_File" || name == "Read_All" ||
+    return name == "Open_File" || name == "Read_File" || name == "Read_All" || name == "Read_All_Handle" ||
            name == "Close_File" || name == "Seek_File" || name == "Tell_File" ||
            name == "Truncate_File" || name == "Flush_File";
 }
@@ -135,6 +138,7 @@ class Analyzer {
     std::unordered_map<std::string, bool> recordIsTagged;
     std::unordered_map<std::string, std::string> recordParent;
     std::unordered_map<std::string, std::string> recordRoot;
+    std::unordered_map<std::string, std::string> recordModules;
     std::unordered_map<std::string, std::vector<std::string>> vtableSlotNames;
     std::unordered_map<std::string, std::vector<std::string>> vtableFunctions;
     std::unordered_map<std::string, std::unordered_map<std::string, std::pair<Signature, std::string>>> taggedMethodSignatures;
@@ -158,7 +162,12 @@ class Analyzer {
 public:
     bool safetyProfile = false;
     bool strictBsp = false;
-    explicit Analyzer(bool bm = false) : targetProfile(createTargetProfile(bm)), baremetal(bm) {}
+    bool currentFunctionHasProves = false;
+    bool inTryStmt = false;
+    std::unordered_set<std::size_t> formalVerificationSources;
+    ProofRegistry proofRegistry;
+    explicit Analyzer(bool bm = false, const std::string& targetName = "")
+        : targetProfile(createTargetProfile(bm, targetName)), baremetal(bm || (targetProfile && !targetProfile->supportsHeap())) {}
     explicit Analyzer(std::shared_ptr<TargetProfile> tp) : targetProfile(tp ? tp : createTargetProfile(false)), baremetal(!targetProfile->supportsHeap()) {}
 
 private:
@@ -225,8 +234,9 @@ private:
     }
     bool isStdModule(const std::string& mod) const {
         static const std::unordered_set<std::string> stdMods = {
-            "rp2040", "gpio", "time", "clock", "clocks", "system", "uart", "spi", "i2c", "pwm", "adc", "dma", "pio", "multicore", "watchdog", "rtc", "usb_cdc", "flash", "sync", "thread", "timer", "interpolation", "interp", "crash", "sio", "lasm",
-            "net", "wsocket", "json", "crypto", "http", "http2", "http3", "tls", "dns", "netasync", "hpack", "qpack", "quic", "encoding"
+            "rp2040", "stm32f411", "stm32", "esp32", "uno", "avr", "eeprom", "gpio", "time", "clock", "clocks", "system", "uart", "spi", "i2c", "pwm", "adc", "dma", "pio", "multicore", "watchdog", "rtc", "usb_cdc", "flash", "sync", "thread", "timer", "interpolation", "interp", "crash", "sio", "lasm",
+            "rmt", "nvs", "i2s", "twai", "touch", "ota", "wifi", "net_esp32", "ble",
+            "net", "wsocket", "json", "crypto", "http", "http2", "http3", "tls", "dns", "netasync", "hpack", "qpack", "quic", "encoding", "math", "softfloat"
         };
         return stdMods.count(lower(mod)) > 0;
     }
@@ -235,15 +245,7 @@ private:
         if (strictBsp) return false;
         if (!fileModules.count(currentSourceIndex)) return false;
         const std::string modLow = lower(fileModules.at(currentSourceIndex));
-        return (modLow == "rp2040" || modLow == "gpio" || modLow == "time" || modLow == "usb_cdc" ||
-                modLow == "uart" || modLow == "spi" || modLow == "i2c" || modLow == "pwm" ||
-                modLow == "adc" || modLow == "dma" || modLow == "watchdog" || modLow == "rtc" ||
-                modLow == "multicore" || modLow == "sync" || modLow == "sio" || modLow == "interp" ||
-                modLow == "pio" || modLow == "clock" || modLow == "system" || modLow == "thread" ||
-                modLow == "crash" || modLow == "flash" || modLow == "math" ||
-                modLow == "net" || modLow == "netasync" || modLow == "http" || modLow == "http2" ||
-                modLow == "http3" || modLow == "dns" || modLow == "tls" || modLow == "quic" || modLow == "wsocket" ||
-                modLow == "encoding" || modLow == "json" || modLow == "crypto");
+        return isStdModule(modLow) || modLow == "math";
     }
 
     void emitWarning(int line, const std::string& msg) const {
@@ -337,6 +339,13 @@ private:
         __int128 lo = 0;
         __int128 hi = 0;
     };
+    struct LoopBoundsHint {
+        bool hasLo = false;
+        __int128 lo = 0;
+        bool hasHi = false;
+        __int128 hi = 0;
+    };
+    mutable std::unordered_map<std::string, LoopBoundsHint> currentLoopVarBounds;
 
     IntInterval computeIntInterval(const Expr& e, const std::unordered_map<std::string, Type>& env) const {
         if (e.kind == Expr::Kind::Integer) {
@@ -393,7 +402,7 @@ private:
     }
 
     void checkIntegerWrapping(const Expr& e, const Type& resType, const std::unordered_map<std::string, Type>& env) const {
-        if (e.isWrapping || !resType.integer() || currentFileIsSdkBsp()) return;
+        if (!safetyProfile || e.isWrapping || !resType.integer() || currentFileIsSdkBsp()) return;
         const std::string op = lower(e.text);
         if (e.kind == Expr::Kind::Binary && !(op == "+" || op == "-" || op == "*" || op == "lsl")) return;
         if (e.kind == Expr::Kind::Unary && e.text != "-") return;
@@ -452,6 +461,10 @@ private:
         std::string callerModule = fileModules.count(callerSourceIndex) ? fileModules.at(callerSourceIndex) : "";
         if (callerModule.empty()) return;
         if (lower(callerModule) == lower(defModule)) return;
+        // Ada-style child-to-parent visibility: A.B automatically sees A
+        std::string callerLow = lower(callerModule);
+        std::string defLow = lower(defModule);
+        if (callerLow.size() > defLow.size() && callerLow.rfind(defLow + ".", 0) == 0) return;
         auto impIt = fileImports.find(callerSourceIndex);
         if (impIt == fileImports.end() || !impIt->second.count(lower(defModule))) {
             throw Error("line " + std::to_string(line) + ": module '" + callerModule +
@@ -528,6 +541,62 @@ private:
             currentDiagnosticSpan = prev;
         }
     };
+    bool tryDesugarRecordInit(const Type& targetType, std::unique_ptr<Expr>& expr,
+                              const std::unordered_map<std::string, Type>& env) {
+        if (targetType.kind != TypeKind::Record || !expr) return false;
+        if (expr->kind == Expr::Kind::RecordLiteral || expr->kind == Expr::Kind::Call ||
+            expr->kind == Expr::Kind::Allocate || expr->kind == Expr::Kind::NullLiteral ||
+            expr->kind == Expr::Kind::Move || expr->kind == Expr::Kind::Copy ||
+            expr->kind == Expr::Kind::Borrow) {
+            return false;
+        }
+        if (expr->kind != Expr::Kind::TupleLiteral &&
+            (expr->kind == Expr::Kind::Variable || expr->kind == Expr::Kind::Member ||
+             expr->kind == Expr::Kind::Index)) {
+            Type existing = infer(*expr, env);
+            if (existing == targetType) return false;
+        }
+        auto rmIt = recordModules.find(targetType.name);
+        if (rmIt == recordModules.end() || rmIt->second.empty()) return false;
+        const std::string& recMod = rmIt->second;
+        auto modIt = moduleSignatures.find(recMod);
+        if (modIt == moduleSignatures.end()) return false;
+
+        std::size_t argCount = (expr->kind == Expr::Kind::TupleLiteral) ? expr->arguments.size() : 1;
+        static const char* const preferred[] = {"From_Pin", "From_Pins", "From_Port", "Init_Port", "New"};
+        std::string ctorName;
+        for (const char* cand : preferred) {
+            auto fnIt = modIt->second.find(cand);
+            if (fnIt != modIt->second.end() && fnIt->second.result &&
+                *fnIt->second.result == targetType && fnIt->second.parameters.size() == argCount) {
+                ctorName = cand;
+                break;
+            }
+        }
+        if (ctorName.empty()) {
+            for (const auto& [fnName, sig] : modIt->second) {
+                if (sig.result && *sig.result == targetType && sig.parameters.size() == argCount) {
+                    ctorName = fnName;
+                    break;
+                }
+            }
+        }
+        if (ctorName.empty()) return false;
+
+        auto call = std::make_unique<Expr>();
+        call->kind = Expr::Kind::Call;
+        call->line = expr->line;
+        call->qualifier = recMod;
+        call->text = ctorName;
+        if (expr->kind == Expr::Kind::TupleLiteral) {
+            call->arguments = std::move(expr->arguments);
+        } else {
+            call->arguments.push_back(std::move(expr));
+        }
+        expr = std::move(call);
+        return true;
+    }
+
     Type infer(const Expr& e, const std::unordered_map<std::string, Type>& env, std::optional<Type> expected = {}) {
         DiagnosticSpanGuard spanGuard({currentSourceIndex, e.line, e.column, std::max(1, e.length)});
         Type result;
@@ -542,6 +611,11 @@ private:
                             break;
                         }
                     }
+                }
+                if (expected && expected->kind == TypeKind::Character && e.magnitude <= 0x10FFFF &&
+                    !(e.magnitude >= 0xD800 && e.magnitude <= 0xDFFF)) {
+                    result = *expected;
+                    break;
                 }
                 result =
                     expected && expected->integer() && fits(e.magnitude, *expected) ? *expected : defaultLiteral(e);
@@ -566,6 +640,11 @@ private:
                 } else {
                     result = Type::nullType();
                 }
+                break;
+            }
+            case Expr::Kind::Nothing: {
+                result = expected ? *expected : Type::nullType();
+                const_cast<Expr&>(e).targetType = result;
                 break;
             }
             case Expr::Kind::Closure: {
@@ -700,7 +779,9 @@ private:
                     if (!container.keyType || !container.valueType)
                         throw Error("line " + std::to_string(e.line) + ": invalid HMap type");
                     Type keyType = infer(*e.right, env, *container.keyType);
-                    if (keyType != *container.keyType) {
+                    bool textStringKey = (keyType.kind == TypeKind::Text && container.keyType->kind == TypeKind::String) ||
+                                         (keyType.kind == TypeKind::String && container.keyType->kind == TypeKind::Text);
+                    if (keyType != *container.keyType && !textStringKey) {
                         throw Error("line " + std::to_string(e.line) + ": HMap key type mismatch: expected " +
                                     typeName(*container.keyType) + ", found " + typeName(keyType));
                     }
@@ -711,20 +792,31 @@ private:
                 if (!idxType.integer())
                     throw Error("line " + std::to_string(e.line) + ": array/slice index must be an integer, found " + typeName(idxType));
                 if (e.right->kind == Expr::Kind::Integer) {
-                    if (e.right->magnitude == 0) {
-                        throw Error("line " + std::to_string(e.line) + ": 1-based indexing requires indices >= 1; index 0 is out of bounds");
-                    }
-                    if (container.kind == TypeKind::Array && e.right->magnitude > container.arraySize) {
+                    if (container.kind == TypeKind::Array && (e.right->magnitude == 0 || e.right->magnitude > container.arraySize)) {
                         throw Error("line " + std::to_string(e.line) + ": index " + std::to_string(e.right->magnitude) +
-                                    " exceeds array length " + std::to_string(container.arraySize));
+                                    " out of bounds for 1-based array length " + std::to_string(container.arraySize));
                     }
                     if (container.kind == TypeKind::String && e.left->kind == Expr::Kind::String &&
-                        e.right->magnitude > e.left->text.size()) {
+                        (e.right->magnitude == 0 || e.right->magnitude > e.left->text.size())) {
                         throw Error("line " + std::to_string(e.line) + ": index " + std::to_string(e.right->magnitude) +
-                                    " exceeds string length " + std::to_string(e.left->text.size()));
+                                    " out of bounds for 1-based string length " + std::to_string(e.left->text.size()));
                     }
                 } else if (e.right->kind == Expr::Kind::Unary && e.right->text == "-") {
                     throw Error("line " + std::to_string(e.line) + ": 1-based indexing requires indices >= 1; negative indices are out of bounds");
+                } else if (container.kind == TypeKind::Array && e.right->kind == Expr::Kind::Variable) {
+                    auto lbit = currentLoopVarBounds.find(e.right->text);
+                    if (lbit != currentLoopVarBounds.end()) {
+                        if (lbit->second.hasLo && lbit->second.lo < 1) {
+                            throw Error("line " + std::to_string(e.line) + ": loop index '" + e.right->text + "' starts at " +
+                                        i128ToString(lbit->second.lo) + ", which is out of bounds for 1-based array indexing (valid range: 1.." +
+                                        std::to_string(container.arraySize) + ")");
+                        }
+                        if (lbit->second.hasHi && lbit->second.hi > static_cast<__int128>(container.arraySize)) {
+                            throw Error("line " + std::to_string(e.line) + ": loop index '" + e.right->text + "' reaches " +
+                                        i128ToString(lbit->second.hi) + ", which exceeds 1-based array length " +
+                                        std::to_string(container.arraySize));
+                        }
+                    }
                 }
                 if (container.kind == TypeKind::Array) {
                     if (!container.pointeeType) throw Error("line " + std::to_string(e.line) + ": invalid array element type");
@@ -739,7 +831,16 @@ private:
                     if (!container.pointeeType) throw Error("line " + std::to_string(e.line) + ": invalid vector element type");
                     result = *container.pointeeType;
                 } else if (container.kind == TypeKind::String || container.kind == TypeKind::Text) {
-                    result = Type::unsignedInt(8);
+                    result = Type::character();
+                } else if (container.kind == TypeKind::Tuple) {
+                    if (e.right->kind != Expr::Kind::Integer) {
+                        throw Error("line " + std::to_string(e.line) + ": tuple index must be a constant 1-based integer literal");
+                    }
+                    if (e.right->magnitude == 0 || e.right->magnitude > container.tupleTypes.size()) {
+                        throw Error("line " + std::to_string(e.line) + ": tuple index " + std::to_string(e.right->magnitude) +
+                                    " out of bounds for tuple of length " + std::to_string(container.tupleTypes.size()));
+                    }
+                    result = container.tupleTypes[e.right->magnitude - 1];
                 } else {
                     auto it = overloadedIndexOps.find({typeName(container), typeName(idxType)});
                     if (it != overloadedIndexOps.end()) {
@@ -779,8 +880,6 @@ private:
                 Type endType = infer(*e.arguments[1], env);
                 if (!startType.integer() || !endType.integer())
                     throw Error("line " + std::to_string(e.line) + ": sub-slice bounds must be integers");
-                if (e.arguments[0]->kind == Expr::Kind::Integer && e.arguments[0]->magnitude == 0)
-                    throw Error("line " + std::to_string(e.line) + ": 1-based indexing requires indices >= 1; index 0 is out of bounds");
                 if (e.arguments[0]->kind == Expr::Kind::Integer && e.arguments[1]->kind == Expr::Kind::Integer) {
                     if (e.arguments[0]->magnitude > e.arguments[1]->magnitude)
                         throw Error("line " + std::to_string(e.line) + ": sub-slice start index " + std::to_string(e.arguments[0]->magnitude) +
@@ -818,10 +917,10 @@ private:
                     result = unwrapped;
                     break;
                 }
-                if (!currentFunctionErrorResult) {
+                if (!currentFunctionErrorResult && !inTryStmt) {
                     throw Error("line " + std::to_string(e.line) + ": cannot use 'try' without 'or <fallback>' in a block that does not produce an error type");
                 }
-                if (*currentFunctionErrorResult != *operand.errorType) {
+                if (currentFunctionErrorResult && !inTryStmt && *currentFunctionErrorResult != *operand.errorType) {
                     throw Error("line " + std::to_string(e.line) + ": mismatched error type: block produces error '" + typeName(*currentFunctionErrorResult) +
                                 "', but expression produces error '" + typeName(*operand.errorType) + "'");
                 }
@@ -925,6 +1024,39 @@ private:
                 break;
             }
             case Expr::Kind::HMapLiteral: {
+                if (expected && expected->kind == TypeKind::Record) {
+                    const std::string& recName = expected->name;
+                    auto it = recordFieldTypes.find(recName);
+                    if (it == recordFieldTypes.end()) {
+                        throw Error("line " + std::to_string(e.line) + ": unresolved record type '" + recName + "'");
+                    }
+                    if (recordModule.count(recName)) {
+                        checkAccess("record", recName, recordModule.at(recName).first, e.line, currentSourceIndex);
+                    }
+                    const auto& expectedFields = it->second;
+                    const auto& order = recordFieldOrder.at(recName);
+                    std::unordered_set<std::string> provided;
+                    for (std::size_t i = 0; i + 1 < e.arguments.size(); i += 2) {
+                        if (e.arguments[i]->kind != Expr::Kind::Variable) {
+                            throw Error("line " + std::to_string(e.arguments[i]->line) + ": record literal field name must be an identifier");
+                        }
+                        const std::string& fn = e.arguments[i]->text;
+                        if (!expectedFields.count(fn)) {
+                            throw Error("line " + std::to_string(e.line) + ": record '" + recName + "' has no field '" + fn + "'");
+                        }
+                        if (!provided.insert(fn).second) {
+                            throw Error("line " + std::to_string(e.line) + ": duplicate field '" + fn + "' in record literal");
+                        }
+                        infer(*e.arguments[i + 1], env, expectedFields.at(fn));
+                    }
+                    for (const auto& fn : order) {
+                        if (!provided.count(fn)) {
+                            throw Error("line " + std::to_string(e.line) + ": missing field '" + fn + "' in record literal of type '" + recName + "'");
+                        }
+                    }
+                    result = Type::recordType(recName);
+                    break;
+                }
 
                 if (e.arguments.empty()) {
                     if (expected && expected->kind == TypeKind::HMap) result = *expected;
@@ -1051,6 +1183,28 @@ private:
                     result = Type::unsignedInt(64);
                     break;
                 }
+                if ((base.kind == TypeKind::Text || base.kind == TypeKind::String) &&
+                    (e.text == "Trim" || e.text == "To_String" || e.text == "Length" || e.text == "Capacity" || e.text == "Clear")) {
+                    Expr& mutE = const_cast<Expr&>(e);
+                    mutE.kind = Expr::Kind::Call;
+                    result = infer(mutE, env, expected);
+                    break;
+                }
+                if (base.kind == TypeKind::Character &&
+                    (e.text == "Is_Digit" || e.text == "Is_Alpha" || e.text == "Is_Alnum" || e.text == "Is_Whitespace")) {
+                    Expr& mutE = const_cast<Expr&>(e);
+                    mutE.kind = Expr::Kind::Call;
+                    result = infer(mutE, env, expected);
+                    break;
+                }
+                if (base.kind == TypeKind::FileHandle &&
+                    (e.text == "Position" || e.text == "Tell" || e.text == "Read_All" ||
+                     e.text == "Flush" || e.text == "Close" || e.text == "Truncate")) {
+                    Expr& mutE = const_cast<Expr&>(e);
+                    mutE.kind = Expr::Kind::Call;
+                    result = infer(mutE, env, expected);
+                    break;
+                }
                 if (base.kind != TypeKind::Record)
                     throw Error("line " + std::to_string(e.line) + ": field access requires a Record value");
                 auto record = recordFieldTypes.find(base.name);
@@ -1120,6 +1274,28 @@ private:
                             }
                         }
                     }
+                    bool foundAncestorGlobal = false;
+                    if (!sigPtr && !callerMod.empty()) {
+                        // Ada-style ancestor module lookup (e.g. Parent.Child sees Parent)
+                        std::string anc = callerMod;
+                        while (true) {
+                            auto dot = anc.rfind('.');
+                            if (dot == std::string::npos) break;
+                            anc = anc.substr(0, dot);
+                            if (moduleGlobalTypes.count(anc) && moduleGlobalTypes.at(anc).count(e.text)) {
+                                resolvedGlobalKeys[&e] = mangleGlobalIfNeeded(anc, e.text);
+                                result = moduleGlobalTypes.at(anc).at(e.text);
+                                foundAncestorGlobal = true;
+                                break;
+                            }
+                            if (moduleSignatures.count(anc) && moduleSignatures.at(anc).count(e.text)) {
+                                sigPtr = &moduleSignatures.at(anc).at(e.text);
+                                resolvedKey = mangleFuncIfNeeded(anc, e.text);
+                                break;
+                            }
+                        }
+                    }
+                    if (foundAncestorGlobal) break;
                     if (!sigPtr) {
                         auto sig = signatures.find(e.text);
                         if (sig != signatures.end()) sigPtr = &sig->second;
@@ -1228,35 +1404,74 @@ private:
                         }
                         throw Error("line " + std::to_string(e.line) + ": unknown Array/Slice method '" + e.text + "'");
                     }
-                    if (isRec && recType.kind == TypeKind::Text) {
+                    if (isRec && (recType.kind == TypeKind::Text || recType.kind == TypeKind::String)) {
                         const_cast<Expr&>(e).qualifier = "";
-                        if (e.text == "Length" || e.text == "Capacity") {
+                        if (e.text == "Length" || (recType.kind == TypeKind::Text && e.text == "Capacity")) {
                             if (!e.arguments.empty())
-                                throw Error("line " + std::to_string(e.line) + ": Text." + e.text + " expects 0 arguments");
+                                throw Error("line " + std::to_string(e.line) + ": " + typeName(recType) + "." + e.text + " expects 0 arguments");
                             result = Type::unsignedInt(64);
                             break;
                         }
-                        if (e.text == "Contains") {
+                        if (e.text == "Contains" || e.text == "Starts_With" || e.text == "Ends_With") {
                             if (e.arguments.size() != 1)
-                                throw Error("line " + std::to_string(e.line) + ": Text.Contains expects 1 argument, got " + std::to_string(e.arguments.size()));
+                                throw Error("line " + std::to_string(e.line) + ": " + typeName(recType) + "." + e.text + " expects 1 argument, got " + std::to_string(e.arguments.size()));
                             infer(*e.arguments[0], env, Type::string());
                             result = Type::boolean();
                             break;
                         }
-                        if (e.text == "Index") {
+                        if (e.text == "Index" || e.text == "Find") {
                             if (e.arguments.size() != 1)
-                                throw Error("line " + std::to_string(e.line) + ": Text.Index expects 1 argument, got " + std::to_string(e.arguments.size()));
+                                throw Error("line " + std::to_string(e.line) + ": " + typeName(recType) + "." + e.text + " expects 1 argument, got " + std::to_string(e.arguments.size()));
                             infer(*e.arguments[0], env, Type::string());
                             result = Type::unsignedInt(64);
                             break;
                         }
-                        if (e.text == "Clear") {
+                        if (e.text == "Substring") {
+                            if (e.arguments.size() != 2)
+                                throw Error("line " + std::to_string(e.line) + ": Substring expects 2 arguments (Start, End), got " + std::to_string(e.arguments.size()));
+                            Type sType = infer(*e.arguments[0], env);
+                            Type eType = infer(*e.arguments[1], env);
+                            if (!sType.integer() || !eType.integer())
+                                throw Error("line " + std::to_string(e.line) + ": Substring indices must be integers");
+                            result = Type::textType();
+                            break;
+                        }
+                        if (e.text == "Trim") {
+                            if (!e.arguments.empty())
+                                throw Error("line " + std::to_string(e.line) + ": Trim expects 0 arguments");
+                            result = Type::textType();
+                            break;
+                        }
+                        if (e.text == "Split") {
+                            if (e.arguments.size() != 1)
+                                throw Error("line " + std::to_string(e.line) + ": Split expects 1 argument (Delimiter), got " + std::to_string(e.arguments.size()));
+                            infer(*e.arguments[0], env, Type::string());
+                            result = Type::vectorType(Type::textType());
+                            break;
+                        }
+                        if (e.text == "To_String" && recType.kind == TypeKind::Text) {
+                            if (!e.arguments.empty())
+                                throw Error("line " + std::to_string(e.line) + ": Text.To_String expects 0 arguments");
+                            result = Type::string();
+                            break;
+                        }
+                        if (e.text == "Clear" && recType.kind == TypeKind::Text) {
                             if (!e.arguments.empty())
                                 throw Error("line " + std::to_string(e.line) + ": Text.Clear expects 0 arguments");
                             result = Type::nullType();
                             break;
                         }
-                        throw Error("line " + std::to_string(e.line) + ": unknown Text method '" + e.text + "'");
+                        throw Error("line " + std::to_string(e.line) + ": unknown " + typeName(recType) + " method '" + e.text + "'");
+                    }
+                    if (isRec && recType.kind == TypeKind::Character) {
+                        const_cast<Expr&>(e).qualifier = "";
+                        if (e.text == "Is_Digit" || e.text == "Is_Alpha" || e.text == "Is_Alnum" || e.text == "Is_Whitespace") {
+                            if (!e.arguments.empty())
+                                throw Error("line " + std::to_string(e.line) + ": Character." + e.text + " expects 0 arguments");
+                            result = Type::boolean();
+                            break;
+                        }
+                        throw Error("line " + std::to_string(e.line) + ": unknown Character method '" + e.text + "'");
                     }
                     if (isRec && recType.kind == TypeKind::Vector) {
                         const_cast<Expr&>(e).qualifier = "";
@@ -1343,6 +1558,138 @@ private:
                             break;
                         }
                         throw Error("line " + std::to_string(e.line) + ": unknown HMap method '" + e.text + "'");
+                    }
+                    if (isRec && recType.kind == TypeKind::FileHandle) {
+                        if (baremetal || (targetProfile && !targetProfile->supportsFileIO()))
+                            throw Error("line " + std::to_string(e.line) + ": file I/O operations are forbidden on bare-metal target");
+                        Expr& mutE = const_cast<Expr&>(e);
+                        mutE.qualifier = "";
+                        if (e.text == "Open") {
+                            if (e.arguments.size() != 2)
+                                throw Error("line " + std::to_string(e.line) + ": File.Open expects 2 arguments (Path, Mode), got " + std::to_string(e.arguments.size()));
+                            Type pathType = infer(*e.arguments[0], env);
+                            Type modeType = infer(*e.arguments[1], env);
+                            if (pathType.kind != TypeKind::String)
+                                throw Error("line " + std::to_string(e.line) + ": File.Open path must be String, found " + typeName(pathType));
+                            if (modeType.kind != TypeKind::String && !modeType.integer())
+                                throw Error("line " + std::to_string(e.line) + ": File.Open mode must be String or integer");
+                            mutE.text = "Open_File";
+                            mutE.left.reset();
+                            result = Type::fileHandle();
+                            break;
+                        }
+                        if (e.text == "Close") {
+                            if (!e.arguments.empty())
+                                throw Error("line " + std::to_string(e.line) + ": File.Close expects 0 arguments");
+                            mutE.text = "Close_File";
+                            mutE.arguments.push_back(std::move(mutE.left));
+                            result = Type::nullType();
+                            break;
+                        }
+                        if (e.text == "Flush" || e.text == "Position" || e.text == "Tell" || e.text == "Read_All" || e.text == "Read" || e.text == "Seek" || e.text == "Truncate") {
+                            if (e.text == "Flush") mutE.text = "Flush_File";
+                            else if (e.text == "Position" || e.text == "Tell") mutE.text = "Tell_File";
+                            else if (e.text == "Read_All") mutE.text = "Read_All_Handle";
+                            else if (e.text == "Read") mutE.text = "Read_File";
+                            else if (e.text == "Seek") mutE.text = "Seek_File";
+                            else if (e.text == "Truncate") mutE.text = "Truncate_File";
+                            mutE.arguments.insert(mutE.arguments.begin(), std::move(mutE.left));
+                            // Re-dispatch as builtin call
+                            if (mutE.text == "Flush_File") {
+                                if (mutE.arguments.size() != 1) throw Error("line " + std::to_string(e.line) + ": File.Flush expects 0 arguments");
+                                result = Type::signedInt(32);
+                            } else if (mutE.text == "Tell_File") {
+                                if (mutE.arguments.size() != 1) throw Error("line " + std::to_string(e.line) + ": File.Position expects 0 arguments");
+                                result = Type::signedInt(64);
+                            } else if (mutE.text == "Read_All_Handle") {
+                                if (mutE.arguments.size() != 1) throw Error("line " + std::to_string(e.line) + ": File.Read_All expects 0 arguments");
+                                result = Type::string();
+                            } else if (mutE.text == "Read_File") {
+                                if (mutE.arguments.size() != 3) throw Error("line " + std::to_string(e.line) + ": File.Read expects 2 arguments (Buffer, Count)");
+                                infer(*mutE.arguments[1], env);
+                                Type cntT = infer(*mutE.arguments[2], env);
+                                if (!cntT.integer()) throw Error("line " + std::to_string(e.line) + ": File.Read count must be an integer");
+                                result = Type::unsignedInt(64);
+                            } else if (mutE.text == "Seek_File") {
+                                if (mutE.arguments.size() < 2 || mutE.arguments.size() > 3) throw Error("line " + std::to_string(e.line) + ": File.Seek expects 1 or 2 arguments (Offset [, Whence])");
+                                Type offT = infer(*mutE.arguments[1], env);
+                                if (!offT.integer()) throw Error("line " + std::to_string(e.line) + ": File.Seek offset must be an integer");
+                                if (mutE.arguments.size() == 3) {
+                                    Type whT = infer(*mutE.arguments[2], env);
+                                    if (!whT.integer()) throw Error("line " + std::to_string(e.line) + ": File.Seek whence must be an integer");
+                                }
+                                result = Type::signedInt(32);
+                            } else if (mutE.text == "Truncate_File") {
+                                if (mutE.arguments.size() < 1 || mutE.arguments.size() > 2) throw Error("line " + std::to_string(e.line) + ": File.Truncate expects 0 or 1 argument ([Length])");
+                                if (mutE.arguments.size() == 2) {
+                                    Type lenT = infer(*mutE.arguments[1], env);
+                                    if (!lenT.integer()) throw Error("line " + std::to_string(e.line) + ": File.Truncate length must be an integer");
+                                }
+                                result = Type::signedInt(32);
+                            }
+                            break;
+                        }
+                        throw Error("line " + std::to_string(e.line) + ": unknown File_Handle method '" + e.text + "'");
+                    }
+                    if (isRec && recType.kind == TypeKind::Atomic) {
+                        Expr& mutE = const_cast<Expr&>(e);
+                        mutE.qualifier = "";
+                        Type innerTy = recType.pointeeType ? *recType.pointeeType : Type::signedInt(32);
+                        if (e.text == "Load") {
+                            if (!e.arguments.empty())
+                                throw Error("line " + std::to_string(e.line) + ": Atomic.Load expects 0 arguments");
+                            mutE.text = "Atomic_Load";
+                            mutE.arguments.push_back(std::move(mutE.left));
+                            result = innerTy;
+                            break;
+                        }
+                        if (e.text == "Store") {
+                            if (e.arguments.size() != 1)
+                                throw Error("line " + std::to_string(e.line) + ": Atomic.Store expects 1 argument (Value)");
+                            mutE.text = "Atomic_Store";
+                            mutE.arguments.insert(mutE.arguments.begin(), std::move(mutE.left));
+                            infer(*mutE.arguments[1], env, innerTy);
+                            result = Type::nullType();
+                            break;
+                        }
+                        if (e.text == "Fetch_Add" || e.text == "Fetch_Sub") {
+                            if (e.arguments.size() != 1)
+                                throw Error("line " + std::to_string(e.line) + ": Atomic." + e.text + " expects 1 argument (Delta)");
+                            mutE.text = (e.text == "Fetch_Add") ? "Atomic_Fetch_Add" : "Atomic_Fetch_Sub";
+                            mutE.arguments.insert(mutE.arguments.begin(), std::move(mutE.left));
+                            infer(*mutE.arguments[1], env, innerTy);
+                            result = innerTy;
+                            break;
+                        }
+                        if (e.text == "CAS") {
+                            if (e.arguments.size() != 2)
+                                throw Error("line " + std::to_string(e.line) + ": Atomic.CAS expects 2 arguments (Expected, Desired)");
+                            mutE.text = "Atomic_CAS";
+                            mutE.arguments.insert(mutE.arguments.begin(), std::move(mutE.left));
+                            infer(*mutE.arguments[1], env, innerTy);
+                            infer(*mutE.arguments[2], env, innerTy);
+                            result = Type::boolean();
+                            break;
+                        }
+                        throw Error("line " + std::to_string(e.line) + ": unknown Atomic method '" + e.text + "'");
+                    }
+                }
+                if (!e.left && !e.qualifier.empty()) {
+                    // already qualified
+                } else if (e.left) {
+                    // Check if e.left is a nested module chain (e.g. Warp.Ops.Gemm_Fused)
+                    std::vector<std::string> modParts;
+                    if (flattenMemberChain(*e.left, modParts) && !modParts.empty() &&
+                        env.find(modParts[0]) == env.end() && globalTypes.find(modParts[0]) == globalTypes.end()) {
+                        std::string modPath = resolveModuleAlias(modParts[0], currentSourceIndex);
+                        for (std::size_t idx = 1; idx < modParts.size(); ++idx) {
+                            modPath += "." + modParts[idx];
+                        }
+                        if (isKnownModule(lower(modPath))) {
+                            Expr& mutE = const_cast<Expr&>(e);
+                            mutE.qualifier = modPath;
+                            mutE.left.reset();
+                        }
                     }
                 }
                 if (!e.qualifier.empty()) {
@@ -2198,7 +2545,7 @@ private:
                                     const Signature& cand = moduleSignatures.at(rModLower).at(e.text);
                                     if (matchSig(cand)) {
                                         mSig = &cand;
-                                        mKey = mangleFuncIfNeeded(rModLower, e.text);
+                                        mKey = mangleFuncIfNeeded(rModLower, curR + "__" + e.text);
                                         break;
                                     }
                                 }
@@ -2268,6 +2615,24 @@ private:
                 }
                 const Signature* sigPtr = nullptr;
                 std::string resolvedKey = e.text;
+                if (!e.left && !e.qualifier.empty()) {
+                    // already qualified
+                } else if (e.left) {
+                    // Check if e.left is a nested module chain (e.g. Warp.Ops.Gemm_Fused)
+                    std::vector<std::string> modParts;
+                    if (flattenMemberChain(*e.left, modParts) && !modParts.empty() &&
+                        env.find(modParts[0]) == env.end() && globalTypes.find(modParts[0]) == globalTypes.end()) {
+                        std::string modPath = resolveModuleAlias(modParts[0], currentSourceIndex);
+                        for (std::size_t idx = 1; idx < modParts.size(); ++idx) {
+                            modPath += "." + modParts[idx];
+                        }
+                        if (isKnownModule(lower(modPath))) {
+                            Expr& mutE = const_cast<Expr&>(e);
+                            mutE.qualifier = modPath;
+                            mutE.left.reset();
+                        }
+                    }
+                }
                 if (!e.qualifier.empty()) {
                     std::string qLower = lower(e.qualifier);
                     sigPtr = &moduleSignatures.at(qLower).at(e.text);
@@ -2305,6 +2670,28 @@ private:
                             }
                         }
                     }
+                    bool foundAncestorGlobal = false;
+                    if (!sigPtr && !callerMod.empty()) {
+                        // Ada-style ancestor module lookup (e.g. Parent.Child sees Parent)
+                        std::string anc = callerMod;
+                        while (true) {
+                            auto dot = anc.rfind('.');
+                            if (dot == std::string::npos) break;
+                            anc = anc.substr(0, dot);
+                            if (moduleGlobalTypes.count(anc) && moduleGlobalTypes.at(anc).count(e.text)) {
+                                resolvedGlobalKeys[&e] = mangleGlobalIfNeeded(anc, e.text);
+                                result = moduleGlobalTypes.at(anc).at(e.text);
+                                foundAncestorGlobal = true;
+                                break;
+                            }
+                            if (moduleSignatures.count(anc) && moduleSignatures.at(anc).count(e.text)) {
+                                sigPtr = &moduleSignatures.at(anc).at(e.text);
+                                resolvedKey = mangleFuncIfNeeded(anc, e.text);
+                                break;
+                            }
+                        }
+                    }
+                    if (foundAncestorGlobal) break;
                     if (!sigPtr) {
                         auto signature = signatures.find(e.text);
                         if (signature == signatures.end())
@@ -2343,7 +2730,7 @@ private:
                                 std::to_string(e.arguments.size()));
                 for (std::size_t i = 0; i < e.arguments.size(); ++i)
                     infer(*e.arguments[i], env, sigPtr->parameters[i]);
-                    result = *sigPtr->result;
+                result = sigPtr->isAsync ? Type::futureType(*sigPtr->result) : *sigPtr->result;
                 break;
             }
             case Expr::Kind::Unary: {
@@ -2446,15 +2833,35 @@ private:
                 }
                 if ((op == "+" || op == "-" || op == "*" || op == "/" || op == "mod" || op == "%" ||
                      op == "&" || op == "|" || op == "^") && expected && expected->numeric()) {
-                    a = infer(*e.left, env, *expected);
-                    b = infer(*e.right, env, *expected);
+                    bool hasUnits = !expected->unitDims.empty();
+                    a = hasUnits ? infer(*e.left, env) : infer(*e.left, env, *expected);
+                    b = hasUnits ? infer(*e.right, env) : infer(*e.right, env, *expected);
                     if (a.isUnique && b.isUnique && a.uniqueId != b.uniqueId) {
                         throw Error("line " + std::to_string(e.line) + ": cannot mix unique types '" +
                                     a.uniqueName + "' and '" + b.uniqueName + "'");
                     }
-                    if ((op == "mod" || op == "%" || op == "&" || op == "|" || op == "^") && !expected->integer())
-                        throw Error("line " + std::to_string(e.line) + ": operator '" + e.text + "' requires integer operands");
+                    if ((op == "mod" || op == "%" || op == "&" || op == "|" || op == "^") && !expected->integer()) {
+                        std::string dispOp = (e.text == "&") ? "AND" : (e.text == "|") ? "OR" : (e.text == "^") ? "XOR" : e.text;
+                        throw Error("line " + std::to_string(e.line) + ": operator '" + dispOp + "' requires integer operands");
+                    }
                     result = *expected;
+                    if (op == "*" || op == "/") {
+                        std::map<std::string, int> dims = a.unitDims;
+                        for (const auto& [k, v] : b.unitDims) {
+                            dims[k] += (op == "*") ? v : -v;
+                            if (dims[k] == 0) dims.erase(k);
+                        }
+                        result.unitDims = std::move(dims);
+                        if (result.unitDims != expected->unitDims) {
+                            throw Error("line " + std::to_string(e.line) + ": unit mismatch: expected " + typeName(*expected) + ", got " + typeName(result));
+                        }
+                    } else if ((op == "+" || op == "-") && a.unitDims != b.unitDims) {
+                        throw Error("line " + std::to_string(e.line) + ": cannot add/subtract incompatible units " + typeName(a) + " and " + typeName(b));
+                    }
+                    result.isSecret = a.isSecret || b.isSecret;
+                    if (result.isSecret && !expected->isSecret) {
+                        throw Error("line " + std::to_string(e.line) + ": cannot flow Secret value into non-Secret type '" + typeName(*expected) + "'; use Declassify(...) explicitly");
+                    }
                     checkIntegerWrapping(e, result, env);
                     expressionTypes[&e] = result;
                     return result;
@@ -2464,25 +2871,41 @@ private:
                     a = infer(*e.left, env, b);
                 } else {
                     a = infer(*e.left, env);
-                    b = infer(*e.right, env, a);
+                    bool skipExpected = ((op == "*" || op == "/") && !a.unitDims.empty()) ||
+                                        ((op == "==" || op == "!=") && (a.kind == TypeKind::Text || a.kind == TypeKind::String));
+                    b = skipExpected ? infer(*e.right, env) : infer(*e.right, env, a);
                 }
                 if (a.isUnique && b.isUnique && a.uniqueId != b.uniqueId) {
                     throw Error("line " + std::to_string(e.line) + ": cannot mix unique types '" +
                                 a.uniqueName + "' and '" + b.uniqueName + "'");
                 }
                 if (a != b && !((op == "==" || op == "!=") &&
-                                ((a.kind == TypeKind::NullType && b.kind == TypeKind::Pointer) ||
-                                 (b.kind == TypeKind::NullType && a.kind == TypeKind::Pointer))))
+                                (((a.kind == TypeKind::NullType && b.kind == TypeKind::Pointer) ||
+                                  (b.kind == TypeKind::NullType && a.kind == TypeKind::Pointer)) ||
+                                 ((a.kind == TypeKind::Text && b.kind == TypeKind::String) ||
+                                  (a.kind == TypeKind::String && b.kind == TypeKind::Text)))) &&
+                    !((op == "*" || op == "/") && (!a.unitDims.empty() || !b.unitDims.empty())))
                     throw Error("line " + std::to_string(e.line) + ": operator '" + e.text +
                                 "' requires compatible operands (got " + typeName(a) + " and " + typeName(b) + ")");
                 if (op == "+" || op == "-" || op == "*" || op == "/") {
                     if (!a.numeric())
                         throw Error("line " + std::to_string(e.line) + ": arithmetic requires numeric operands");
                     result = a;
+                    if (op == "*" || op == "/") {
+                        std::map<std::string, int> dims = a.unitDims;
+                        for (const auto& [k, v] : b.unitDims) {
+                            dims[k] += (op == "*") ? v : -v;
+                            if (dims[k] == 0) dims.erase(k);
+                        }
+                        result.unitDims = std::move(dims);
+                    }
+                    result.isSecret = a.isSecret || b.isSecret;
                     checkIntegerWrapping(e, result, env);
                 } else if (op == "mod" || op == "%" || op == "&" || op == "|" || op == "^") {
-                    if (!a.integer())
-                        throw Error("line " + std::to_string(e.line) + ": operator '" + e.text + "' requires integer operands");
+                    if (!a.integer()) {
+                        std::string dispOp = (e.text == "&") ? "AND" : (e.text == "|") ? "OR" : (e.text == "^") ? "XOR" : e.text;
+                        throw Error("line " + std::to_string(e.line) + ": operator '" + dispOp + "' requires integer operands");
+                    }
                     result = a;
                 } else if (op == "==" || op == "!=") {
                     if ((a.kind == TypeKind::NullType && b.kind == TypeKind::Pointer) ||
@@ -2491,11 +2914,8 @@ private:
                         result = Type::boolean();
                         break;
                     }
-                    if (a.kind == TypeKind::Text && b.kind == TypeKind::Text) {
-                        result = Type::boolean();
-                        break;
-                    }
-                    if (a.kind == TypeKind::String && b.kind == TypeKind::String) {
+                    if ((a.kind == TypeKind::Text || a.kind == TypeKind::String) &&
+                        (b.kind == TypeKind::Text || b.kind == TypeKind::String)) {
                         result = Type::boolean();
                         break;
                     }
@@ -2551,6 +2971,11 @@ private:
             }
             case Expr::Kind::Spawn: {
 
+                if (targetProfile && !targetProfile->supportsThreads()) {
+                    throw Error("line " + std::to_string(e.line) + ": Spawn is unavailable on target '" + targetProfile->name() +
+                                "' because its BSP/runtime does not provide the thread capability");
+                }
+
                 if (e.arguments.empty() || e.arguments[0]->kind != Expr::Kind::Call)
                     throw Error("line " + std::to_string(e.line) + ": Spawn requires a procedure call, e.g. 'Spawn Calculate(10)'");
                 const auto& call = *e.arguments[0];
@@ -2601,8 +3026,8 @@ private:
                 if (e.arguments.empty())
                     throw Error("line " + std::to_string(e.line) + ": Join requires a Task_Handle argument");
                 Type taskType = infer(*e.arguments[0], env);
-                if (taskType.kind != TypeKind::TaskHandle)
-                    throw Error("line " + std::to_string(e.line) + ": Join requires a Task_Handle, found " + typeName(taskType));
+                if (taskType.kind != TypeKind::TaskHandle && taskType.kind != TypeKind::Future)
+                    throw Error("line " + std::to_string(e.line) + ": Join requires a Task_Handle or Future, found " + typeName(taskType));
                 if (e.arguments.size() == 2) {
                     Type timeoutType = infer(*e.arguments[1], env);
                     if (!timeoutType.integer())
@@ -2611,6 +3036,40 @@ private:
                 result = taskType.pointeeType ? *taskType.pointeeType : Type::nullType();
                 break;
             }
+            case Expr::Kind::Declassify: {
+                Type inner = infer(*e.left, env);
+                inner.isSecret = false;
+                result = inner;
+                break;
+            }
+            case Expr::Kind::Comptime: {
+                result = infer(*e.left, env, expected);
+                break;
+            }
+            case Expr::Kind::Old: {
+                if (!e.left) throw Error("line " + std::to_string(e.line) + ": Old(...) requires an expression");
+                result = infer(*e.left, env, expected);
+                break;
+            }
+            case Expr::Kind::Quantifier: {
+                if (!e.left || !e.right || e.arguments.empty())
+                    throw Error("line " + std::to_string(e.line) + ": malformed quantifier expression");
+                Type loT = infer(*e.left, env);
+                Type hiT = infer(*e.right, env);
+                if (!loT.integer() || !hiT.integer())
+                    throw Error("line " + std::to_string(e.line) + ": quantifier bounds must be integers");
+                auto qEnv = env;
+                qEnv.insert_or_assign(e.qualifier, Type::signedInt(64));
+                Type bodyT = infer(*e.arguments[0], qEnv, Type::boolean());
+                if (bodyT.kind != TypeKind::Boolean)
+                    throw Error("line " + std::to_string(e.line) + ": quantifier body must be Boolean");
+                result = Type::boolean();
+                break;
+            }
+        }
+        if (result.isSecret && expected && !expected->isSecret) {
+            throw Error("line " + std::to_string(e.line) + ": cannot flow Secret value into non-Secret type '" +
+                        typeName(*expected) + "'; use Declassify(...) explicitly");
         }
         if (expected && result != *expected) {
             if (result.kind == TypeKind::NullType && expected->kind == TypeKind::Pointer) {
@@ -2630,6 +3089,8 @@ private:
                     throw Error("line " + std::to_string(e.line) + ": expected " + typeName(*expected) + ", found " +
                                 typeName(result));
                 }
+            } else if (result.kind == TypeKind::Text && expected->kind == TypeKind::String) {
+                result = *expected;
             } else {
                 throw Error("line " + std::to_string(e.line) + ": expected " + typeName(*expected) + ", found " +
                             typeName(result));
@@ -2687,6 +3148,25 @@ private:
                 }
                 reservedPins[*p] = "ADC";
             }
+        } else if ((fn == "Pin" || fn == "Init_PWM" || fn == "Set_Duty") && !callExpr.arguments.empty()) {
+            std::string ql = lower(mod);
+            std::string periph = "PERIPHERAL";
+            if (ql.find("pwm") != std::string::npos || fn == "Init_PWM" || fn == "Set_Duty") periph = "PWM";
+            else if (ql.find("gpio") != std::string::npos) periph = "GPIO";
+            else if (ql.find("adc") != std::string::npos) periph = "ADC";
+            else if (ql.find("i2c") != std::string::npos) periph = "I2C";
+            else if (ql.find("spi") != std::string::npos) periph = "SPI";
+            else if (ql.find("uart") != std::string::npos) periph = "UART";
+            if (periph != "PERIPHERAL") {
+                if (auto p = resolveConstInt(*callExpr.arguments[0])) {
+                    auto it = reservedPins.find(*p);
+                    if (it != reservedPins.end() && it->second != periph) {
+                        throw Error("line " + std::to_string(line) + ": hardware pin conflict: Pin " + std::to_string(*p) +
+                                    " is already reserved for " + it->second + ", cannot configure for " + periph);
+                    }
+                    reservedPins[*p] = periph;
+                }
+            }
         } else if (fn == "Init" && callExpr.arguments.size() >= 3) {
             std::string peripheral = "PERIPHERAL";
             std::string ql = lower(mod);
@@ -2714,6 +3194,13 @@ private:
             return;
         }
         if (!callExpr.qualifier.empty()) {
+            if (callExpr.left && callExpr.left->kind == Expr::Kind::Variable) {
+                auto aIt = env.find(callExpr.left->text);
+                if (aIt != env.end() && aIt->second.kind == TypeKind::Atomic) {
+                    infer(callExpr, env);
+                    return;
+                }
+            }
             std::string resolvedQual = resolveModuleAlias(callExpr.qualifier, currentSourceIndex);
             std::string qLower = lower(resolvedQual);
             if (isKnownModule(qLower)) {
@@ -2724,7 +3211,7 @@ private:
                                 callExpr.qualifier + "." + callExpr.text + "'");
                 }
                 const Signature& sig = mIt->second.at(callExpr.text);
-                std::string mKey = mangleFuncIfNeeded(qLower, callExpr.text);
+                std::string mKey = sig.isExtern ? callExpr.text : mangleFuncIfNeeded(qLower, callExpr.text);
                 if (!callExpr.arguments.empty()) {
                     Type a0 = infer(*callExpr.arguments[0], env);
                     std::string candR = (a0.kind == TypeKind::Record) ? a0.name :
@@ -2742,8 +3229,17 @@ private:
                 if (callExpr.arguments.size() != sig.parameters.size())
                     throw Error("line " + std::to_string(line) + ": block '" + callExpr.qualifier + "." + callExpr.text + "' expects " +
                                 std::to_string(sig.parameters.size()) + " arguments, got " + std::to_string(callExpr.arguments.size()));
-                for (std::size_t i = 0; i < callExpr.arguments.size(); ++i)
-                    infer(*callExpr.arguments[i], env, sig.parameters[i]);
+                for (std::size_t i = 0; i < callExpr.arguments.size(); ++i) {
+                    const Type& parameter = sig.parameters[i];
+                    const bool expectsBytePointer =
+                        parameter.kind == TypeKind::Pointer && parameter.pointeeType &&
+                        parameter.pointeeType->kind == TypeKind::Unsigned && parameter.pointeeType->bits == 8;
+                    if (sig.isExtern && expectsBytePointer &&
+                        infer(*callExpr.arguments[i], env).kind == TypeKind::String) {
+                        continue;
+                    }
+                    infer(*callExpr.arguments[i], env, parameter);
+                }
                 callExpr.qualifier = resolvedQual;
                 callExpr.left.reset();
                 checkPinConflicts(callExpr, line);
@@ -2793,7 +3289,7 @@ private:
                             std::string rModLower = lower(rmIt->second.first);
                             if (moduleSignatures.count(rModLower) && moduleSignatures.at(rModLower).count(callExpr.text)) {
                                 const Signature& cand = moduleSignatures.at(rModLower).at(callExpr.text);
-                                if (matchSig(cand)) { mSig = &cand; mKey = mangleFuncIfNeeded(rModLower, callExpr.text); break; }
+                                if (matchSig(cand)) { mSig = &cand; mKey = mangleFuncIfNeeded(rModLower, curR + "__" + callExpr.text); break; }
                             }
                         }
                         auto pIt = recordParent.find(curR);
@@ -3019,7 +3515,11 @@ private:
         if (!currentAnalyzedFunctionKey.empty()) {
             callGraphEdges[currentAnalyzedFunctionKey].insert(resolvedKey);
         }
-        if (sigPtr->errorResult.has_value()) {
+        if (sigPtr->errorResult.has_value() && !inTryStmt) {
+            if (currentFunctionHasProves) {
+                throw Error("line " + std::to_string(line) + ": [Loom Proof] error-returning block '" + callExpr.text +
+                            "' must be handled with 'try ... fallback ...' or '.On_Error(...)'");
+            }
             std::cerr << "warning: line " << line << ": error-returning block '" << callExpr.text << "' call result is unhandled; consider using '.On_Error(Panic)' or 'try'\n";
         }
         if (callExpr.arguments.size() != sigPtr->parameters.size())
@@ -3079,6 +3579,25 @@ private:
             } else if (s.kind == Stmt::Kind::Ensure) {
                 auto checkInner = [&](const Stmt& inner) {
                     if (inner.kind == Stmt::Kind::Call) {
+                        if (inner.expr && inner.expr->kind == Expr::Kind::Call && inner.expr->left && inner.expr->left->kind == Expr::Kind::Variable) {
+                            auto fIt = env.find(inner.expr->left->text);
+                            if (fIt != env.end() && fIt->second.kind == TypeKind::FileHandle) {
+                                Expr& mutE = const_cast<Expr&>(*inner.expr);
+                                if (mutE.text == "Close") {
+                                    mutE.text = "Close_File";
+                                    mutE.qualifier = "";
+                                    mutE.arguments.insert(mutE.arguments.begin(), std::move(mutE.left));
+                                } else if (mutE.text == "Write" || mutE.text == "Write_Line") {
+                                    Stmt& mutInner = const_cast<Stmt&>(inner);
+                                    mutInner.kind = Stmt::Kind::Write;
+                                    mutInner.name = mutE.text;
+                                    mutInner.writeArgs.push_back(std::move(mutE.left));
+                                    for (auto& a : mutE.arguments) mutInner.writeArgs.push_back(std::move(a));
+                                    for (const auto& arg : mutInner.writeArgs) infer(*arg, env);
+                                    return;
+                                }
+                            }
+                        }
                         checkCallStatement(const_cast<Expr&>(*inner.expr), inner.line, env);
                     } else if (inner.kind == Stmt::Kind::Write) {
                         if (!inner.writeArgs.empty()) {
@@ -3131,12 +3650,48 @@ private:
                     destination = record->second.at(s.member);
                     fieldAssignmentTypes[&s] = destination;
                     fieldAssignmentRecords[&s] = i->second;
+                } else {
+                    tryDesugarRecordInit(destination, const_cast<Stmt&>(s).expr, env);
                 }
                 infer(*s.expr, env, destination);
                 if (destination.hasRange) {
                     checkRangeAssignment(destination, const_cast<Expr&>(*s.expr), env, s.line);
                 }
             } else if (s.kind == Stmt::Kind::Call) {
+                if (s.expr && s.expr->kind == Expr::Kind::Call && s.expr->left && s.expr->left->kind == Expr::Kind::Variable) {
+                    auto fIt = env.find(s.expr->left->text);
+                    if (fIt != env.end() && fIt->second.kind == TypeKind::FileHandle) {
+                        Stmt& mutS = const_cast<Stmt&>(s);
+                        Expr& mutE = *mutS.expr;
+                        if (mutE.text == "Open") {
+                            mutS.name = mutE.left->text;
+                            mutS.kind = Stmt::Kind::Assign;
+                            mutE.text = "Open_File";
+                            mutE.qualifier = "";
+                            mutE.left.reset();
+                            infer(mutE, env, fIt->second);
+                            continue;
+                        }
+                        if (mutE.text == "Write" || mutE.text == "Write_Line") {
+                            mutS.kind = Stmt::Kind::Write;
+                            mutS.name = mutE.text;
+                            mutS.writeArgs.push_back(std::move(mutE.left));
+                            for (auto& a : mutE.arguments) mutS.writeArgs.push_back(std::move(a));
+                            mutS.expr.reset();
+                            for (const auto& arg : mutS.writeArgs) infer(*arg, env);
+                            continue;
+                        }
+                        if (mutE.text == "Close" || mutE.text == "Flush" || mutE.text == "Seek" || mutE.text == "Truncate" || mutE.text == "Position" || mutE.text == "Tell") {
+                            if (mutE.text == "Close") mutE.text = "Close_File";
+                            else if (mutE.text == "Flush") mutE.text = "Flush_File";
+                            else if (mutE.text == "Seek") mutE.text = "Seek_File";
+                            else if (mutE.text == "Truncate") mutE.text = "Truncate_File";
+                            else if (mutE.text == "Position" || mutE.text == "Tell") mutE.text = "Tell_File";
+                            mutE.qualifier = "";
+                            mutE.arguments.insert(mutE.arguments.begin(), std::move(mutE.left));
+                        }
+                    }
+                }
                 checkCallStatement(const_cast<Expr&>(*s.expr), s.line, env);
             } else if (s.kind == Stmt::Kind::Give) {
                 if (!result && !currentFunctionErrorResult)
@@ -3168,6 +3723,24 @@ private:
                     } else if (s.expr) {
                         firstType = infer(*s.expr, env);
                     }
+                    std::string callerMod = fileModules.count(currentSourceIndex) ? lower(fileModules.at(currentSourceIndex)) : "";
+                    bool hasUserWrite = (moduleSignatures.count(callerMod) && moduleSignatures.at(callerMod).count(s.name)) || signatures.count(s.name);
+                    if (firstType.kind != TypeKind::FileHandle && hasUserWrite) {
+                        Stmt& mutS = const_cast<Stmt&>(s);
+                        auto callExpr = std::make_unique<Expr>();
+                        callExpr->kind = Expr::Kind::Call;
+                        callExpr->line = s.line;
+                        callExpr->text = s.name;
+                        if (!s.writeArgs.empty()) {
+                            callExpr->arguments = std::move(mutS.writeArgs);
+                        } else if (mutS.expr) {
+                            callExpr->arguments.push_back(std::move(mutS.expr));
+                        }
+                        mutS.kind = Stmt::Kind::Call;
+                        mutS.expr = std::move(callExpr);
+                        checkCallStatement(*mutS.expr, s.line, env);
+                        continue;
+                    }
                     if (firstType.kind != TypeKind::FileHandle && !signatures.count(s.name)) {
                         throw Error("line " + std::to_string(s.line) + ": " + s.name + "(...) is reserved exclusively for file streams (e.g. " + s.name + "(File, ...)). Use Print(...) for standard output.");
                     }
@@ -3176,6 +3749,9 @@ private:
                     for (const auto& arg : s.writeArgs) {
                         Type value = infer(*arg, env, arg->kind == Expr::Kind::Floating ?
                                            std::optional<Type>(Type::floating(64)) : std::nullopt);
+                        if (value.isSecret) {
+                            throw Error("line " + std::to_string(s.line) + ": cannot leak Secret value to output; use Declassify(...) explicitly");
+                        }
                         if (value.kind == TypeKind::Record || value.kind == TypeKind::Array || value.kind == TypeKind::Slice ||
                             value.kind == TypeKind::Text || value.kind == TypeKind::Vector || value.kind == TypeKind::FileHandle ||
                             value.kind == TypeKind::TaskHandle || value.kind == TypeKind::BlockPointer) {
@@ -3190,6 +3766,9 @@ private:
                 } else {
                     Type value = infer(*s.expr, env, s.expr->kind == Expr::Kind::Floating ?
                                        std::optional<Type>(Type::floating(64)) : std::nullopt);
+                    if (value.isSecret) {
+                        throw Error("line " + std::to_string(s.line) + ": cannot leak Secret value to output; use Declassify(...) explicitly");
+                    }
                     if (value.kind == TypeKind::Record || value.kind == TypeKind::Array || value.kind == TypeKind::Slice ||
                         value.kind == TypeKind::Text || value.kind == TypeKind::Vector || value.kind == TypeKind::FileHandle ||
                         value.kind == TypeKind::TaskHandle || value.kind == TypeKind::BlockPointer) {
@@ -3201,6 +3780,14 @@ private:
                         throw Error("line " + std::to_string(s.line) + ": Write does not support values of type " + typeName(value));
                     }
                 }
+            } else if (s.kind == Stmt::Kind::Zeroize) {
+                if (!s.expr) throw Error("line " + std::to_string(s.line) + ": Zeroize expects a variable target");
+                (void)infer(*s.expr, env);
+            } else if (s.kind == Stmt::Kind::Prove || s.kind == Stmt::Kind::Trust) {
+                if (!s.expr) throw Error("line " + std::to_string(s.line) + ": expected Boolean condition");
+                Type condT = infer(*s.expr, env, Type::boolean());
+                if (condT.kind != TypeKind::Boolean)
+                    throw Error("line " + std::to_string(s.line) + ": condition must be Boolean");
             } else if (s.kind == Stmt::Kind::Use) {
                 checkAccess("module", s.name, s.name, s.line, currentSourceIndex);
                 currentBlockUses.insert(lower(s.name));
@@ -3226,6 +3813,16 @@ private:
                 Type c = infer(*s.expr, env, Type::boolean());
                 if (c.kind != TypeKind::Boolean)
                     throw Error("line " + std::to_string(s.line) + ": Loop " + (s.until ? "until" : "while") + " condition must be Boolean");
+                for (const auto& h : s.loopHoldings) {
+                    Type ht = infer(*h, env, Type::boolean());
+                    if (ht.kind != TypeKind::Boolean)
+                        throw Error("line " + std::to_string(h->line) + ": Loop holding condition must be Boolean");
+                }
+                for (const auto& d : s.loopDecreasings) {
+                    Type dt = infer(*d, env);
+                    if (!dt.integer())
+                        throw Error("line " + std::to_string(d->line) + ": Loop decreasing measure must be an integer");
+                }
             } else if (s.kind == Stmt::Kind::ForIn) {
                 if (s.isRange) {
                     Type startT = infer(*s.expr, env);
@@ -3412,8 +4009,34 @@ private:
                 case Stmt::Kind::Call:
                 case Stmt::Kind::Write:
                 case Stmt::Kind::Use:
+                case Stmt::Kind::Zeroize:
+                case Stmt::Kind::Prove:
+                case Stmt::Kind::Trust:
                     one = {true, false, false, false};
                     break;
+                case Stmt::Kind::Keep:
+                case Stmt::Kind::StepDown:
+                    if (loopDepth == 0)
+                        throw Error("line " + std::to_string(s.line) + ": 'Keep:' / 'Step_Down:' is only valid inside a Loop body");
+                    one = {true, false, false, false};
+                    break;
+                case Stmt::Kind::Nothing:
+                    one = {true, false, false, false};
+                    break;
+                case Stmt::Kind::TryFallback: {
+                    bool prevTry = inTryStmt;
+                    inTryStmt = true;
+                    Flow tryFlow = sequence(s.body, loopDepth, result, env);
+                    inTryStmt = prevTry;
+                    if (!s.elseBody.empty()) {
+                        Flow fbFlow = sequence(s.elseBody, loopDepth, result, env);
+                        one = {tryFlow.falls || fbFlow.falls, tryFlow.breaks || fbFlow.breaks,
+                               tryFlow.skips || fbFlow.skips, tryFlow.returns && fbFlow.returns};
+                    } else {
+                        one = tryFlow;
+                    }
+                    break;
+                }
                 case Stmt::Kind::Give:
                     one = {false, false, false, true};
                     break;
@@ -3452,10 +4075,26 @@ private:
                 }
                 case Stmt::Kind::ForIn: {
                     std::unordered_map<std::string, Type> loopEnv = env;
+                    std::optional<LoopBoundsHint> prevLoopHint;
+                    bool hadPrevHint = false;
                     if (s.isRange) {
                         Type startT = infer(*s.expr, env);
                         loopEnv[s.loopVar] = startT;
                         if (!s.loopIndexVar.empty()) loopEnv[s.loopIndexVar] = Type::unsignedInt(64);
+                        if (currentLoopVarBounds.count(s.loopVar)) {
+                            hadPrevHint = true;
+                            prevLoopHint = currentLoopVarBounds[s.loopVar];
+                        }
+                        LoopBoundsHint hint;
+                        if (s.expr->kind == Expr::Kind::Integer) {
+                            hint.hasLo = true;
+                            hint.lo = static_cast<__int128>(s.expr->magnitude);
+                        }
+                        if (s.rangeEnd && s.rangeEnd->kind == Expr::Kind::Integer) {
+                            hint.hasHi = true;
+                            hint.hi = static_cast<__int128>(s.rangeEnd->magnitude);
+                        }
+                        currentLoopVarBounds[s.loopVar] = hint;
                     } else {
                         Type collType = infer(*s.expr, env);
                         if (collType.kind == TypeKind::Array || collType.kind == TypeKind::Slice || collType.kind == TypeKind::Vector) {
@@ -3474,6 +4113,10 @@ private:
                         }
                     }
                     Flow body = sequence(s.body, loopDepth + 1, result, loopEnv);
+                    if (s.isRange) {
+                        if (hadPrevHint) currentLoopVarBounds[s.loopVar] = *prevLoopHint;
+                        else currentLoopVarBounds.erase(s.loopVar);
+                    }
                     one = {true, false, false, body.returns};
                     break;
                 }
@@ -3550,6 +4193,31 @@ private:
                     break;
                 }
                 case Stmt::Kind::AsmBlock: {
+                    Stmt& mutS = const_cast<Stmt&>(s);
+                    mutS.asmVars.clear();
+                    std::unordered_map<std::string, std::size_t> varIdx;
+                    std::string rewritten;
+                    const std::string& src = mutS.asmTemplate;
+                    for (std::size_t i = 0; i < src.size();) {
+                        if (std::isalpha(static_cast<unsigned char>(src[i])) || src[i] == '_') {
+                            std::size_t start = i;
+                            while (i < src.size() && (std::isalnum(static_cast<unsigned char>(src[i])) || src[i] == '_')) ++i;
+                            std::string id = src.substr(start, i - start);
+                            if (env.count(id)) {
+                                if (!varIdx.count(id)) {
+                                    varIdx[id] = mutS.asmVars.size();
+                                    mutS.asmVars.push_back(id);
+                                }
+                                rewritten += "$" + std::to_string(varIdx[id]);
+                            } else {
+                                rewritten += id;
+                            }
+                        } else {
+                            rewritten.push_back(src[i++]);
+                        }
+                    }
+                    mutS.asmTemplate = std::move(rewritten);
+                    one = {true, false, false, false};
                     break;
                 }
             }
@@ -3659,6 +4327,52 @@ private:
             recordIsTagged[r.name] = r.isTagged || !r.parentName.empty();
             if (!r.parentName.empty()) recordParent[r.name] = r.parentName;
         }
+        for (const auto& e : enums) enumModule[e.name] = { fileModules.count(e.sourceIndex) ? fileModules.at(e.sourceIndex) : "", e.sourceIndex };
+        auto canonicalizeType = [&](auto& self, Type& t, std::size_t srcIdx) -> void {
+            if (t.pointeeType) self(self, *t.pointeeType, srcIdx);
+            if (t.errorType) self(self, *t.errorType, srcIdx);
+            if (t.keyType) self(self, *t.keyType, srcIdx);
+            if (t.valueType) self(self, *t.valueType, srcIdx);
+            for (auto& pt : t.paramTypes) self(self, pt, srcIdx);
+            for (auto& tt : t.tupleTypes) self(self, tt, srcIdx);
+            auto resolveQualified = [&](const auto& modMap) {
+                if (t.name.find('.') != std::string::npos || modMap.count(t.name)) return;
+                if (fileModules.count(srcIdx)) {
+                    std::string sameMod = fileModules.at(srcIdx) + "." + t.name;
+                    if (modMap.count(sameMod)) { t.name = sameMod; return; }
+                }
+                if (fileUses.count(srcIdx)) {
+                    for (const auto& u : fileUses.at(srcIdx)) {
+                        for (const auto& [cand, loc] : modMap) {
+                            if (lower(loc.first) == lower(u) &&
+                                cand.size() > t.name.size() + 1 &&
+                                cand.compare(cand.size() - t.name.size() - 1, t.name.size() + 1, "." + t.name) == 0) {
+                                t.name = cand;
+                                return;
+                            }
+                        }
+                    }
+                }
+                std::string suffix = "." + t.name;
+                std::string match;
+                int count = 0;
+                for (const auto& [cand, loc] : modMap) {
+                    if (cand.size() > suffix.size() && cand.compare(cand.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                        match = cand;
+                        count++;
+                    }
+                }
+                if (count == 1) t.name = match;
+            };
+            if (t.kind == TypeKind::Record) resolveQualified(recordModule);
+            else if (t.kind == TypeKind::Enum) resolveQualified(enumModule);
+        };
+        for (auto& f : fs) {
+            for (auto& p : f.params) canonicalizeType(canonicalizeType, p.type, f.sourceIndex);
+            for (auto& l : f.locals) canonicalizeType(canonicalizeType, l.type, f.sourceIndex);
+            if (f.result) canonicalizeType(canonicalizeType, *f.result, f.sourceIndex);
+            if (f.errorResult) canonicalizeType(canonicalizeType, *f.errorResult, f.sourceIndex);
+        }
         for (const auto& r : records) {
             std::string cur = r.name;
             std::unordered_set<std::string> seen;
@@ -3681,6 +4395,9 @@ private:
         for (const auto& f : fs) funcModule[f.name] = { fileModules.count(f.sourceIndex) ? fileModules.at(f.sourceIndex) : "", f.sourceIndex };
         for (const auto& record : records) {
             currentSourceIndex = record.sourceIndex;
+            if (fileModules.count(record.sourceIndex)) {
+                recordModules[record.name] = lower(fileModules.at(record.sourceIndex));
+            }
             auto& fields = recordFieldTypes[record.name];
             auto& order = recordFieldOrder[record.name];
             std::vector<std::string> chain;
@@ -3694,8 +4411,10 @@ private:
                 auto recIt = std::find_if(records.begin(), records.end(), [&](const RecordDecl& rd) { return rd.name == rName; });
                 if (recIt == records.end()) continue;
                 for (const auto& field : recIt->fields) {
-                    if (rName == record.name) checkTypeAccess(field.type, field.line, record.sourceIndex);
-                    if (!fields.emplace(field.name, field.type).second) {
+                    Type ftype = field.type;
+                    canonicalizeType(canonicalizeType, ftype, recIt->sourceIndex);
+                    if (rName == record.name) checkTypeAccess(ftype, field.line, record.sourceIndex);
+                    if (!fields.emplace(field.name, ftype).second) {
                         if (rName == record.name)
                             throw Error("line " + std::to_string(field.line) + ": duplicate field '" + field.name + "'");
                     } else {
@@ -3905,7 +4624,7 @@ private:
             if (f.isExtern) continue;
             currentSourceIndex = f.sourceIndex;
             std::string callerMod = fileModules.count(f.sourceIndex) ? lower(fileModules.at(f.sourceIndex)) : "";
-            currentAnalyzedFunctionKey = mangleFuncIfNeeded(callerMod, f.name, f.isExtern);
+            currentAnalyzedFunctionKey = functionLLVMName(f);
             currentFunctionLocals.clear();
             currentFunctionConstants.clear();
             currentFunctionConstantValues.clear();
@@ -3940,6 +4659,17 @@ private:
             } else {
                 if (moduleGlobalTypes.count(fModLower)) {
                     for (const auto& [gn, gt] : moduleGlobalTypes.at(fModLower)) env.emplace(gn, gt);
+                }
+                {
+                    std::string anc = fModLower;
+                    while (true) {
+                        auto dot = anc.rfind('.');
+                        if (dot == std::string::npos) break;
+                        anc = anc.substr(0, dot);
+                        if (moduleGlobalTypes.count(anc)) {
+                            for (const auto& [gn, gt] : moduleGlobalTypes.at(anc)) env.emplace(gn, gt);
+                        }
+                    }
                 }
                 for (const auto& u : currentBlockUses) {
                     std::string uRes = lower(resolveModuleAlias(u, f.sourceIndex));
@@ -3976,6 +4706,7 @@ private:
                 }
                 validateRangeType(d.type, d.line);
                 if (d.initializer) {
+                    tryDesugarRecordInit(d.type, const_cast<VarDecl&>(d).initializer, env);
                     infer(*d.initializer, env, d.type);
                     if (d.type.hasRange) {
                         checkRangeAssignment(d.type, const_cast<Expr&>(*d.initializer), env, d.line);
@@ -3988,6 +4719,30 @@ private:
                 if (f.periodicIntervalExpr) infer(*f.periodicIntervalExpr, env, u32Ty);
                 if (f.periodicJitterExpr) infer(*f.periodicJitterExpr, env, u32Ty);
             }
+            currentFunctionHasProves = f.hasProves;
+            if (f.hasProves) {
+                for (const auto& g : f.proofGivens) {
+                    Type gt = infer(*g, env, Type::boolean());
+                    if (gt.kind != TypeKind::Boolean)
+                        throw Error("line " + std::to_string(g->line) + ": Given condition must be Boolean");
+                }
+                for (const auto& d : f.proofDecreasings) {
+                    Type dt = infer(*d, env);
+                    if (!dt.integer())
+                        throw Error("line " + std::to_string(d->line) + ": Decreasing measure must be an integer");
+                }
+                for (const auto& g : f.proofGuarantees) {
+                    Type gt = infer(*g, env, Type::boolean());
+                    if (gt.kind != TypeKind::Boolean)
+                        throw Error("line " + std::to_string(g->line) + ": Guarantees condition must be Boolean");
+                }
+                for (const auto& g : f.proofGuaranteesOnError) {
+                    Type gt = infer(*g, env, Type::boolean());
+                    if (gt.kind != TypeKind::Boolean)
+                        throw Error("line " + std::to_string(g->line) + ": Guarantees_On_Error condition must be Boolean");
+                }
+            }
+            currentFunctionHasProves = false;
             Flow flow = sequence(f.body, 0, f.result, env);
             if (f.result && flow.falls)
                 throw Error("line " + std::to_string(f.line) + ": value-producing block '" + f.name +
@@ -3996,6 +4751,29 @@ private:
             checkDefiniteAssignment(f);
         }
         currentAnalyzedFunctionKey.clear();
+        {
+            std::unordered_map<std::string, const Function*> proofFuncMap;
+            for (const auto& f : fs) {
+                proofFuncMap[f.name] = &f;
+            }
+            FlowAnalyzer::run(fs, globals, formalVerificationSources, proofFuncMap);
+            auto inferFn = [&](const Expr& e, const std::unordered_map<std::string, Type>& vEnv) -> Type {
+                try {
+                    return infer(e, vEnv);
+                } catch (...) {
+                    return Type::signedInt(64);
+                }
+            };
+            auto ivFn = [&](const Expr& e, const std::unordered_map<std::string, Type>& vEnv) -> SimpleInterval {
+                auto iv = computeIntInterval(e, vEnv);
+                SimpleInterval res;
+                res.known = iv.valid;
+                res.lo = static_cast<std::int64_t>(iv.lo);
+                res.hi = static_cast<std::int64_t>(iv.hi);
+                return res;
+            };
+            VCGen::run(fs, globals, records, proofFuncMap, inferFn, ivFn, proofRegistry);
+        }
         if (baremetal) {
             std::unordered_map<std::string, int> state;
             std::function<void(const std::string&)> dfs = [&](const std::string& u) {
@@ -4012,8 +4790,7 @@ private:
                 state[u] = 2;
             };
             for (const auto& f : fs) {
-                std::string callerMod = fileModules.count(f.sourceIndex) ? lower(fileModules.at(f.sourceIndex)) : "";
-                std::string fKey = mangleFuncIfNeeded(callerMod, f.name, f.isExtern);
+                std::string fKey = functionLLVMName(f);
                 if (!f.isExtern && state[fKey] == 0) dfs(fKey);
                 if (!f.isExtern && state[f.name] == 0) dfs(f.name);
             }
@@ -4057,6 +4834,96 @@ private:
                                 throw Error("line " + std::to_string(f.line) + ": error[E4001]: Static stack overflow: Task '" + f.name + "' requires " + std::to_string(wcsd) + " bytes but stack is limited to " + std::to_string(limit) + " bytes");
                             }
                         }
+                    }
+                }
+            }
+            // Transitive No_Alloc, No_Panic, ISR safety, and MCU SRAM budget verification
+            struct FnSafety { bool alloc = false; bool panic = false; bool blocking = false; };
+            std::unordered_map<std::string, FnSafety> directSafety;
+            std::function<void(const Expr&, FnSafety&)> scanExprSafety = [&](const Expr& ex, FnSafety& fsf) {
+                if (ex.kind == Expr::Kind::Allocate || ex.kind == Expr::Kind::Resize) fsf.alloc = true;
+                if (ex.kind == Expr::Kind::Call) {
+                    std::string lc = lower(ex.text);
+                    if (lc.find("panic") != std::string::npos) fsf.panic = true;
+                    if (lc.find("delay") != std::string::npos || lc.find("sleep") != std::string::npos || lc == "print" || lc == "write" || lc == "write_line") fsf.blocking = true;
+                    if (lc.find("alloc") != std::string::npos) fsf.alloc = true;
+                }
+                if (ex.left) scanExprSafety(*ex.left, fsf);
+                if (ex.right) scanExprSafety(*ex.right, fsf);
+                for (const auto& a : ex.arguments) if (a) scanExprSafety(*a, fsf);
+            };
+            std::function<void(const std::vector<Stmt>&, FnSafety&)> scanStmtSafety = [&](const std::vector<Stmt>& stmts, FnSafety& fsf) {
+                for (const auto& st : stmts) {
+                    if (st.kind == Stmt::Kind::Write) fsf.blocking = true;
+                    if (st.expr) scanExprSafety(*st.expr, fsf);
+                    if (st.target) scanExprSafety(*st.target, fsf);
+                    for (const auto& wa : st.writeArgs) if (wa) scanExprSafety(*wa, fsf);
+                    scanStmtSafety(st.body, fsf);
+                    scanStmtSafety(st.elseBody, fsf);
+                    for (const auto& mc : st.matchCases) scanStmtSafety(mc.body, fsf);
+                }
+            };
+            for (const auto& f : fs) {
+                FnSafety fsf;
+                for (const auto& d : f.locals) {
+                    if (d.type.kind == TypeKind::Text || d.type.kind == TypeKind::Vector || d.type.kind == TypeKind::HMap) fsf.alloc = true;
+                }
+                scanStmtSafety(f.body, fsf);
+                directSafety[f.name] = fsf;
+            }
+            std::function<FnSafety(const std::string&, std::unordered_set<std::string>&)> walkSafety =
+                [&](const std::string& fnName, std::unordered_set<std::string>& vis) -> FnSafety {
+                    FnSafety res = directSafety[fnName];
+                    if (!vis.insert(fnName).second) return res;
+                    auto it = callGraphEdges.find(fnName);
+                    if (it != callGraphEdges.end()) {
+                        for (const auto& ch : it->second) {
+                            FnSafety sub = walkSafety(ch, vis);
+                            res.alloc = res.alloc || sub.alloc;
+                            res.panic = res.panic || sub.panic;
+                            res.blocking = res.blocking || sub.blocking;
+                        }
+                    }
+                    vis.erase(fnName);
+                    return res;
+                };
+            uint32_t maxAppWcsd = 0;
+            for (const auto& f : fs) {
+                std::unordered_set<std::string> vis;
+                FnSafety total = walkSafety(f.name, vis);
+                if (f.isNoAlloc && total.alloc) {
+                    throw Error("line " + std::to_string(f.line) + ": No_Alloc contract violated in Block '" + f.name + "' (transitive heap allocation detected)");
+                }
+                if (f.isNoPanic && total.panic) {
+                    throw Error("line " + std::to_string(f.line) + ": No_Panic contract violated in Block '" + f.name + "' (transitive panic call detected)");
+                }
+                if (f.isInterrupt) {
+                    if (total.alloc) {
+                        throw Error("line " + std::to_string(f.line) + ": ISR safety violation in Interrupt Block '" + f.name + "': heap allocation is forbidden in interrupts");
+                    }
+                    if (total.blocking) {
+                        throw Error("line " + std::to_string(f.line) + ": ISR safety violation in Interrupt Block '" + f.name + "': blocking Delay/Sleep/IO is forbidden in interrupts");
+                    }
+                }
+                uint32_t w = calcWcsd(f.name);
+                if (w > maxAppWcsd) maxAppWcsd = w;
+            }
+            if (baremetal) {
+                uint64_t sramLimit = targetProfile ? targetProfile->sramBytes() : 0;
+                if (sramLimit == 0 && targetProfile) {
+                    std::string tr = lower(targetProfile->triple());
+                    if (tr.find("avr") != std::string::npos) sramLimit = 2048;
+                    else if (tr.find("thumb") != std::string::npos) sramLimit = 264 * 1024;
+                    else if (tr.find("xtensa") != std::string::npos) sramLimit = 520 * 1024;
+                }
+                if (sramLimit > 0) {
+                    uint64_t globalSram = 0;
+                    for (const auto& g : globals) {
+                        if (!g.constant) globalSram += 8;
+                    }
+                    if (globalSram + maxAppWcsd > sramLimit) {
+                        throw Error("line 1: MCU SRAM + worst-case stack budget (" + std::to_string(globalSram + maxAppWcsd) +
+                                    " bytes) exceeds target SRAM (" + std::to_string(sramLimit) + " bytes)");
                     }
                 }
             }
@@ -4586,6 +5453,36 @@ private:
                         curAssigned = std::move(elseAssigned);
                     }
                 }
+            } else if (s.kind == Stmt::Kind::TryFallback) {
+                auto tryAssigned = curAssigned;
+                bool tryFalls = true;
+                for (const auto& ts : s.body) {
+                    checkStmt(ts, tryAssigned);
+                    if (ts.kind == Stmt::Kind::Exit || ts.kind == Stmt::Kind::Give) tryFalls = false;
+                }
+                if (!s.elseBody.empty()) {
+                    auto fbAssigned = curAssigned;
+                    auto savedMoved = movedVars;
+                    bool fbFalls = true;
+                    for (const auto& fs : s.elseBody) {
+                        checkStmt(fs, fbAssigned);
+                        if (fs.kind == Stmt::Kind::Exit || fs.kind == Stmt::Kind::Give) fbFalls = false;
+                    }
+                    if (!fbFalls) movedVars = savedMoved;
+                    if (tryFalls && fbFalls) {
+                        std::unordered_set<std::string> merged;
+                        for (const auto& v : tryAssigned) {
+                            if (fbAssigned.count(v)) merged.insert(v);
+                        }
+                        curAssigned = std::move(merged);
+                    } else if (tryFalls) {
+                        curAssigned = std::move(tryAssigned);
+                    } else if (fbFalls) {
+                        curAssigned = std::move(fbAssigned);
+                    }
+                } else if (tryFalls) {
+                    curAssigned = std::move(tryAssigned);
+                }
             } else if (s.kind == Stmt::Kind::Match) {
                 if (s.expr) checkExpr(*s.expr, s.line, curAssigned);
                 std::vector<std::pair<std::unordered_set<std::string>, bool>> branches;
@@ -4758,12 +5655,12 @@ std::string referenceName(const Expr& expr) {
     if (expr.kind == Expr::Kind::Index && expr.left) return referenceName(*expr.left);
     return {};
 }
-void collectGraphExpr(const Expr& expr, std::size_t source, const std::string& caller, std::ostream& out) {
+void collectGraphExpr(const Expr& expr, std::size_t source, const std::string& caller, std::ostream& out, const Analyzer* analyzer = nullptr) {
     if (expr.kind == Expr::Kind::Call) {
         if (!isBuiltinIntrinsic(expr.text))
             out << "CALL\t" << source << "\t" << caller << "\t" << expr.text << "\t" << expr.line << "\n";
-        if (expr.left && expr.qualifier.empty()) collectGraphExpr(*expr.left, source, caller, out);
-        for (const auto& arg : expr.arguments) collectGraphExpr(*arg, source, caller, out);
+        if (expr.left && expr.qualifier.empty()) collectGraphExpr(*expr.left, source, caller, out, analyzer);
+        for (const auto& arg : expr.arguments) collectGraphExpr(*arg, source, caller, out, analyzer);
         return;
     }
     const auto reference = referenceName(expr);
@@ -4771,58 +5668,62 @@ void collectGraphExpr(const Expr& expr, std::size_t source, const std::string& c
         out << "READ\t" << source << "\t" << caller << "\t" << reference << "\t" << expr.line << "\n";
         return;
     }
-    if (expr.left) collectGraphExpr(*expr.left, source, caller, out);
-    if (expr.right) collectGraphExpr(*expr.right, source, caller, out);
-    for (const auto& arg : expr.arguments) collectGraphExpr(*arg, source, caller, out);
+    if (expr.kind == Expr::Kind::HMapLiteral && analyzer && analyzer->typeOf(expr).kind == TypeKind::Record) {
+        for (std::size_t i = 1; i < expr.arguments.size(); i += 2) collectGraphExpr(*expr.arguments[i], source, caller, out, analyzer);
+        return;
+    }
+    if (expr.left) collectGraphExpr(*expr.left, source, caller, out, analyzer);
+    if (expr.right) collectGraphExpr(*expr.right, source, caller, out, analyzer);
+    for (const auto& arg : expr.arguments) collectGraphExpr(*arg, source, caller, out, analyzer);
 }
 void collectGraphStatements(const std::vector<Stmt>& statements, std::size_t source, const std::string& caller,
-                            std::ostream& out) {
+                            std::ostream& out, const Analyzer* analyzer = nullptr) {
     for (const auto& stmt : statements) {
         if (stmt.kind == Stmt::Kind::Assign) {
-            if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out);
+            if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out, analyzer);
             if (stmt.name != "_") {
                 const std::string target = stmt.name + (stmt.member.empty() ? "" : "." + stmt.member);
                 out << "WRITE\t" << source << "\t" << caller << "\t" << target << "\t" << stmt.line << "\n";
             }
         } else if (stmt.kind == Stmt::Kind::DerefAssign || stmt.kind == Stmt::Kind::TargetAssign) {
-            if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out);
-            if (stmt.target) collectGraphExpr(*stmt.target, source, caller, out);
+            if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out, analyzer);
+            if (stmt.target) collectGraphExpr(*stmt.target, source, caller, out, analyzer);
             const std::string target = referenceName(*stmt.target);
             if (!target.empty()) out << "WRITE\t" << source << "\t" << caller << "\t" << target << "\t" << stmt.line << "\n";
         } else if (stmt.kind == Stmt::Kind::Ensure) {
             if (stmt.ensuredStmt) {
                 const auto& d = *stmt.ensuredStmt;
-                if (d.expr) collectGraphExpr(*d.expr, source, caller, out);
+                if (d.expr) collectGraphExpr(*d.expr, source, caller, out, analyzer);
                 if (d.kind == Stmt::Kind::Assign) {
                     const std::string target = d.name + (d.member.empty() ? "" : "." + d.member);
                     out << "WRITE\t" << source << "\t" << caller << "\t" << target << "\t" << d.line << "\n";
                 } else if (d.kind == Stmt::Kind::DerefAssign || d.kind == Stmt::Kind::TargetAssign) {
-                    if (d.target) collectGraphExpr(*d.target, source, caller, out);
+                    if (d.target) collectGraphExpr(*d.target, source, caller, out, analyzer);
                     const std::string target = referenceName(*d.target);
                     if (!target.empty()) out << "WRITE\t" << source << "\t" << caller << "\t" << target << "\t" << d.line << "\n";
                 } else if (d.kind == Stmt::Kind::Write) {
-                    if (d.expr) collectGraphExpr(*d.expr, source, caller, out);
+                    if (d.expr) collectGraphExpr(*d.expr, source, caller, out, analyzer);
                     for (const auto& arg : d.writeArgs) {
-                        if (arg) collectGraphExpr(*arg, source, caller, out);
+                        if (arg) collectGraphExpr(*arg, source, caller, out, analyzer);
                     }
                 }
             }
         } else if (stmt.kind == Stmt::Kind::Write) {
-            if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out);
+            if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out, analyzer);
             for (const auto& arg : stmt.writeArgs) {
-                if (arg) collectGraphExpr(*arg, source, caller, out);
+                if (arg) collectGraphExpr(*arg, source, caller, out, analyzer);
             }
-        } else if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out);
+        } else if (stmt.expr) collectGraphExpr(*stmt.expr, source, caller, out, analyzer);
         for (const auto& mc : stmt.matchCases) {
-            if (mc.pattern) collectGraphExpr(*mc.pattern, source, caller, out);
-            collectGraphStatements(mc.body, source, caller, out);
+            if (mc.pattern) collectGraphExpr(*mc.pattern, source, caller, out, analyzer);
+            collectGraphStatements(mc.body, source, caller, out, analyzer);
         }
-        collectGraphStatements(stmt.body, source, caller, out);
-        collectGraphStatements(stmt.elseBody, source, caller, out);
+        collectGraphStatements(stmt.body, source, caller, out, analyzer);
+        collectGraphStatements(stmt.elseBody, source, caller, out, analyzer);
     }
 }
 void writeGraphData(const std::vector<Function>& functions, const std::vector<VarDecl>& globals,
-                    const std::string& path) {
+                    const std::string& path, const Analyzer* analyzer = nullptr) {
     std::ofstream out(path);
     if (!out) throw Error("cannot write dependency analysis output '" + path + "'");
     for (const auto& g : globals) out << "GLOBAL\t" << g.sourceIndex << "\t" << g.name << "\t" << typeName(g.type) << "\t" << g.line << "\n";
@@ -4831,7 +5732,7 @@ void writeGraphData(const std::vector<Function>& functions, const std::vector<Va
         for (const auto& p : f.params) out << "LOCAL\t" << f.sourceIndex << "\t" << f.name << "\t" << p.name << "\t" << typeName(p.type) << "\tparameter\t" << p.line << "\n";
         for (const auto& local : f.locals) out << "LOCAL\t" << f.sourceIndex << "\t" << f.name << "\t" << local.name << "\t" << typeName(local.type) << "\tlocal\t" << local.line << "\n";
     }
-    for (const auto& f : functions) collectGraphStatements(f.body, f.sourceIndex, f.name, out);
+    for (const auto& f : functions) collectGraphStatements(f.body, f.sourceIndex, f.name, out, analyzer);
     if (!out) throw Error("failed while writing dependency analysis output '" + path + "'");
 }
 
@@ -4840,7 +5741,7 @@ llvm::Type* llvmType(llvm::LLVMContext& c, Type t,
     if (t.errorType) {
         Type baseVal = t;
         baseVal.errorType = nullptr;
-        return llvm::StructType::get(c, { llvmType(c, *t.errorType, records), llvmType(c, baseVal, records) });
+        return llvm::StructType::get(c, { llvm::Type::getInt1Ty(c), llvmType(c, *t.errorType, records), llvmType(c, baseVal, records) });
     }
     if (t.kind == TypeKind::Boolean)
         return llvm::Type::getInt1Ty(c);

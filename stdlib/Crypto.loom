@@ -178,7 +178,7 @@ Declares
     I   : Unsigned_64
 Implements
     Rem = Count
-    Loop while Rem > 0
+    Loop While Rem > 0
         If Rem > 256
             N = 256
         Else
@@ -186,7 +186,7 @@ Implements
         End If
         _ = System_Random(Address(Buf[1]), N as Signed_64)
         I = 1
-        Loop while I <= N
+        Loop While I <= N
             Out.Push(Buf[I])
             I = I + 1
         End Loop
@@ -218,15 +218,15 @@ Declares
     Byte_Val  : Unsigned_8
 Implements
     _ = System_Random(Address(B[1]), 16)
-    B[7] = (B[7] & 0x0F) | 0x40
-    B[9] = (B[9] & 0x3F) | 0x80
-    Loop while I <= 16
-        If I == 5 Or I == 7 Or I == 9 Or I == 11
+    B[7] = (B[7] AND 0x0F) OR 0x40
+    B[9] = (B[9] AND 0x3F) OR 0x80
+    Loop While I <= 16
+        If I == 5 or I == 7 or I == 9 or I == 11
             Out += (45 as Character)
         End If
         Byte_Val = B[I]
-        Out += (Hex_Alpha[((Byte_Val LSR 4) & 0x0F) + 1] as Character)
-        Out += (Hex_Alpha[(Byte_Val & 0x0F) + 1] as Character)
+        Out += (Hex_Alpha[((Byte_Val LSR 4) AND 0x0F) + 1] as Character)
+        Out += (Hex_Alpha[(Byte_Val AND 0x0F) + 1] as Character)
         I = I + 1
     End Loop
     Give Out
@@ -250,7 +250,7 @@ Implements
     Signing_Input += H_B64
     Signing_Input += "."
     Signing_Input += P_B64
-    Sig = try Hmac_Sha256_Text(Secret, Signing_Input)
+    Sig = Try Hmac_Sha256_Text(Secret, Signing_Input)
     S_B64 = Encoding.Base64Url_Encode(Sig[1 .. 32])
     Out += Signing_Input
     Out += "."
@@ -275,7 +275,7 @@ Declares
     Payload_Txt   : Text
     K             : Unsigned_64 = 1
 Implements
-    Loop while I <= Token.Length
+    Loop While I <= Token.Length
         If Token[I] == 46
             If Dot1 == 0
                 Dot1 = I
@@ -287,31 +287,31 @@ Implements
         End If
         I = I + 1
     End Loop
-    If Dot1 == 0 Or Dot2 == 0 Or Dot2 <= Dot1 + 1 Or Dot2 >= Token.Length
+    If Dot1 == 0 or Dot2 == 0 or Dot2 <= Dot1 + 1 or Dot2 >= Token.Length
         Give Crypto_Error.Err_Invalid_Jwt
     End If
     I = 1
-    Loop while I < Dot2
+    Loop While I < Dot2
         Signing_Input += (Token[I] as Character)
         I = I + 1
     End Loop
     I = Dot1 + 1
-    Loop while I < Dot2
+    Loop While I < Dot2
         Pay_B64 += (Token[I] as Character)
         I = I + 1
     End Loop
     I = Dot2 + 1
-    Loop while I <= Token.Length
+    Loop While I <= Token.Length
         Sig_B64 += (Token[I] as Character)
         I = I + 1
     End Loop
-    Expected_Sig = try Hmac_Sha256_Text(Secret, Signing_Input)
+    Expected_Sig = Try Hmac_Sha256_Text(Secret, Signing_Input)
     Expected_B64 = Encoding.Base64Url_Encode(Expected_Sig[1 .. 32])
-    If Not Constant_Time_Equal(Sig_B64, Expected_B64)
+    If not Constant_Time_Equal(Sig_B64, Expected_B64)
         Give Crypto_Error.Err_Invalid_Signature
     End If
     Payload_Bytes = Encoding.Base64Url_Decode(Pay_B64).On_Error(Ignore)
-    Loop while K <= Payload_Bytes.Length
+    Loop While K <= Payload_Bytes.Length
         Payload_Txt += (Payload_Bytes[K] as Character)
         K = K + 1
     End Loop

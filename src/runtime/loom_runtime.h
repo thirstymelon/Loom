@@ -144,7 +144,7 @@ typedef struct {
 
 void     loom_vec_init(LoomVector* v, uint64_t init_elem_count, uint32_t elem_size, uint32_t elem_align);
 void*    loom_vec_grow(LoomVector* v);
-void*    loom_vec_get(LoomVector* v, uint64_t one_based_idx);
+void*    loom_vec_get(LoomVector* v, uint64_t zero_based_idx);
 void     loom_vec_append(LoomVector* v, const void* elem_val);
 void     loom_vec_pop(LoomVector* v, void* out_val);
 uint64_t loom_buf_index(const void* data, uint64_t length, uint32_t elem_size, const void* elem_val);
@@ -157,6 +157,16 @@ int      loom_vec_contains(LoomVector* v, const void* elem_val);
 void     loom_vec_clear(LoomVector* v);
 void     loom_vec_clone(LoomVector* dest, const LoomVector* src);
 void     loom_vec_free(LoomVector* v);
+
+void     loom_text_from_cstr(LoomText* out, const char* s);
+void     loom_text_substr(LoomText* out, const char* data, uint64_t len, uint64_t start1, uint64_t end1);
+int      loom_text_eq(const char* a, uint64_t alen, const char* b, uint64_t blen);
+int      loom_text_starts_with(const char* data, uint64_t len, const char* p, uint64_t plen);
+int      loom_text_ends_with(const char* data, uint64_t len, const char* s, uint64_t slen);
+uint64_t loom_text_find(const char* data, uint64_t len, const char* pat, uint64_t patlen);
+void     loom_text_trim(LoomText* out, const char* data, uint64_t len);
+void     loom_text_split(LoomVector* out, const char* data, uint64_t len, const char* delim, uint64_t dlen);
+void     loom_text_append_char_utf8(LoomText* t, uint32_t cp);
 
 /* ---------------------------------------------------------------------------
    Dynamic Hash Map API (Loom Native)
@@ -184,6 +194,7 @@ void*    loom_file_open(const char* path, int mode, int* err);
 void*    loom_file_open_mode(const char* path, const char* modestr, int* err);
 uint64_t loom_file_read(void* handle, void* buf, uint64_t max_bytes, int* err);
 char*    loom_file_read_all(const char* path, int* err);
+char*    loom_file_read_all_handle(void* handle, int* err);
 uint64_t loom_file_write(void* handle, const void* data, uint64_t len, int* err);
 void     loom_file_write_str(void* handle, const char* str);
 void     loom_file_write_i64(void* handle, int64_t val);

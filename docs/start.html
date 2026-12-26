@@ -1,62 +1,67 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Getting started · Loom</title><link rel="stylesheet" href="theme.css"></head><body><nav class="side"><a class="brand" href="index.html"><img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">Loom<span>v1.7.0</span></a><input id="q" placeholder="Filter pages…" aria-label="Filter"><h6>Docs</h6><a href="index.html">Overview</a><a href="start.html" class="on">Getting started</a><a class="sub" href="#install">Install</a><a class="sub" href="#first">First project</a><a class="sub" href="#rp2040-project">RP2040 hardware project</a><a class="sub" href="#cli">Commands</a><a class="sub" href="#editor">Editor</a><a href="learn.html">Learn Loom</a><a href="rp2040.html">RP2040 Tutorials</a><a href="networking.html">Networking &amp; WSocket</a><a href="lasm.html">Loom-LASM Tutorials</a><a href="reference.html">Language reference</a><a href="internals.html">Compiler & targets</a></nav><main><div class="top"><span>Loom</span><button id="mb">Menu</button></div><article><h1>Getting started</h1><p class="lead">From install to a running program in a few minutes.</p><h2 id="install">Install</h2><p>Loom ships with pre-built macOS Apple Silicon installer packages (<code>.pkg</code>):</p>
-<ul>
-<li><code>Loom-1.7.0-macos-arm64-native.pkg</code>: Loom Native Desktop Toolchain (CLI, compiler, standard library, runtime).</li>
-<li><code>Loom-1.7.0-macos-arm64-rp2040.pkg</code>: Loom RP2040 Embedded Bare-Metal Toolchain (ARM Cortex-M0+ compiler, SDK, UF2 generator).</li>
-</ul>
-<p>You can also install toolchains on demand using the <code>loom</code> CLI:</p>
-<pre><code class="">loom get toolchain rp2040    # download and register RP2040 toolchain
-loom set toolchain rp2040    # switch active default toolchain
-loom toolchains              # list installed toolchains</code></pre>
-
-<h2 id="first">Your first native project</h2><pre><code class="">loom new hello
-cd hello
-loom run</code></pre><p>A project is a folder with a <code>config.toml</code> and sources in <code>src/</code>. Every file begins with a <code>Module</code> line, and execution starts at <code>Block Main</code>.</p><pre><code class="l">Module Main
-
-Block Main
-Implements
-    Print(&quot;Hello, Loom&quot;)
-End Main</code></pre>
-
-<h2 id="rp2040-project">Your first RP2040 embedded project</h2>
-<p>Scaffold a specialized embedded bare-metal project targeting the Raspberry Pi Pico:</p>
-<pre><code class="">loom new --rp2040 blinky
-cd blinky
-loom build                   # compiles ARM Thumbv6-M binary & generates blinky.uf2
-loom flash --monitor         # boots into BOOTSEL, writes UF2, & connects serial monitor</code></pre>
-<p>In the RP2040 bare-metal toolchain, core hardware modules including <code>Gpio</code>, <code>Time</code>, <code>Usb_Cdc</code>, and <code>Sync</code> are part of the standard library and available with zero imports. The scaffolded <code>src/main.loom</code> demonstrates clean hardware control:</p>
-<pre><code class="l">Module Main
-
-Block Main
-Declares
-    LED : Gpio.Pin = 25
-    Usb : Usb_Cdc.Serial
-    Tick : Unsigned_32 = 0
-Implements
-    LED.Init_Output()
-    Usb.Init()
-    Time.Sleep_MS(500)
-    Print("Raspberry Pi Pico initialized!\n")
-
-    Loop
-        LED.Toggle()
-        Tick = Tick + 1
-        If Usb.Is_Configured()
-            Print("Blink tick=<Tick>\n")
-        End If
-        Time.Sleep_MS(500)
-    End Loop
-End Main</code></pre>
-
-<h2 id="cli">Everyday commands</h2><table><tr><th>Command</th><th>Does</th></tr><tr><td><code>loom build [--release]</code></td><td>Compile the project using the active or configured toolchain</td></tr><tr><td><code>loom run</code></td><td>Build and execute natively</td></tr><tr><td><code>loom flash [--monitor]</code></td><td>Flash RP2040 UF2 over picotool or mass storage and attach monitor</td></tr><tr><td><code>loom monitor [--port &lt;dev&gt;]</code></td><td>Open zero-dependency POSIX raw serial monitor (115200 baud)</td></tr><tr><td><code>loom get toolchain &lt;tc&gt;</code></td><td>Fetch and install an official toolchain (e.g. <code>rp2040</code>)</td></tr><tr><td><code>loom set toolchain &lt;tc&gt;</code></td><td>Set the active toolchain for the current workspace or globally</td></tr><tr><td><code>loom add &lt;pkg&gt;</code></td><td>Add a package with SemVer constraint solving and SHA-256 locking</td></tr><tr><td><code>loom fmt [--check]</code></td><td>Format sources canonically</td></tr><tr><td><code>loom test</code></td><td>Run declared test blocks</td></tr><tr><td><code>loom graph</code></td><td>Emit a call or data graph (Mermaid or JSON)</td></tr><tr><td><code>loom clean</code></td><td>Delete <code>target/</code></td></tr></table><h2 id="editor">Editor support</h2><p>A VS Code extension is in the repository under <code>vscode-loom/</code> as a ready-made <code>.vsix</code>: syntax highlighting, snippets, and compiler-backed diagnostics. The <code>loom-lsp</code> server provides hover, completion and go-to-definition.</p><div class="pn"><a href="index.html"><small>Previous</small>Overview</a><a href="learn.html" style="text-align:right"><small>Next</small>Learn Loom</a></div></article></main><script>
-const K=/\b(Module|Import|use|Block|Takes|Produces|Declares|Implements|End|Give|If|Else|Default|Loop|while|until|Exit|Skip|Match|When|Ensure|Record|Enum|Constant|Address|Deref|Cast|as|try|or|Print|Spawn|Join|Allocate|Resize|Release|Packed|Align|Volatile|And|Or|Not|Mod|LSL|LSR|True|False|Null|Pointer|Array|Slice|Vector|Text|HMap|Block_Pointer|Task_Handle|Move|Copy|Borrow)\b/g;
-const T=/\b(Signed_(?:8|16|32|64)|Unsigned_(?:8|16|32|64)|Float_(?:32|64)|Boolean|Character|String|No_Type)\b/g;
-document.querySelectorAll('code.l').forEach(el=>{let s=el.textContent,o=[],re=/(#.*)|("(?:[^"\\]|\\.)*")|(\b0x[0-9A-Fa-f_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)|([\s\S])/g,m;
-const E=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-while(m=re.exec(s)){let x=m[0],e=E(x);
-if(m[1])o.push('<span class=c>'+e+'</span>');else if(m[2])o.push('<span class=s>'+e+'</span>');else if(m[3])o.push('<span class=n>'+e+'</span>');
-else if(m[4]){K.lastIndex=0;T.lastIndex=0;o.push(K.test(x)?'<span class=k>'+e+'</span>':T.test(x)?'<span class=t>'+e+'</span>':e)}else o.push(e)}
-el.innerHTML=o.join('')});
-document.querySelectorAll('pre').forEach(p=>{const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard.writeText(p.innerText.replace(/Copy$/,'').trimEnd());b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)};p.appendChild(b)});
-const q=document.getElementById('q');q&&q.addEventListener('input',()=>{const v=q.value.toLowerCase();document.querySelectorAll('.side a').forEach(a=>a.style.display=a.textContent.toLowerCase().includes(v)?'':'none')});
-document.getElementById('mb')&&(mb.onclick=()=>document.body.classList.toggle('o'));
-</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting Started · Loomverse</title>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+  <nav class="side" aria-label="Documentation">
+    <div class="brand-row">
+      <a class="brand" href="index.html">
+        <img src="assets/Loom_Logo.png" alt="Loom" class="brand-logo">
+        Loomverse
+        <span class="brand-ver">v1.7.0</span>
+      </a>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+    </div>
+    <input id="side-search" class="side-search" type="search" placeholder="Filter pages…" aria-label="Filter pages">
+    <div class="nav-group">
+      <p class="nav-label">Start here</p>
+      <a class="nav-link" href="index.html">Overview &amp; Workspaces</a>
+      <a class="nav-link active" aria-current="page" href="start.html">Getting Started</a>
+      <a class="nav-link" href="learn.html">Learn Loom (Tutorials)</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Targets &amp; Toolchains</p>
+      <a class="nav-link" href="native.html">Loom Native (Desktop &amp; Server)</a>
+      <a class="nav-link" href="esp32.html">Loom-ESP (ESP32)</a>
+      <a class="nav-link" href="uno.html">Loom-UNO (Arduino AVR)</a>
+      <a class="nav-link" href="rp2040.html">Loom-Pico (RP2040)</a>
+      <a class="nav-link" href="lasm.html">Loom-LASM &amp; Inline Assembly</a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-label">Reference</p>
+      <a class="nav-link" href="reference.html">Grammar, Syntax &amp; Style</a>
+      <a class="nav-link" href="internals.html">Compiler &amp; Verifiers</a>
+    </div>
+  </nav>
+  <div class="main-wrap">
+    <main id="main" class="article-col">
+      <span class="eyebrow">Quick Start</span>
+      <h1>Getting Started with Loom</h1>
+      <p class="lead">Create your first workspace, build it, and run it in under a minute.</p>
+<pre><code class="sh">loom new hello_loom
+cd hello_loom
+loom run</code></pre>
+      <p>For full workspace details and target setup, see <a href="index.html">Overview &amp; Workspaces</a> or start <a href="learn.html">Learn Loom</a>.</p>
+    </main>
+  </div>
+</div>
+<script>
+const themeBtn = document.getElementById('theme-toggle');
+if (themeBtn) {
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('loom-docs-theme', next);
+  });
+}
+</script>
+</body>
+</html>

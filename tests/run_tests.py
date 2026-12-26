@@ -19,7 +19,7 @@ positive = {
     "multiline_takes_two_signed32": ("Block Add Takes\n A : Signed_32\n B : Signed_32\nProduces Signed_32\nImplements\n Give A + B\nEnd Add\n", ["define i32 @Add(i32 %A, i32 %B)", "sadd.with.overflow.i32"]),
     "precedence_parentheses": ("Block Calc Takes\n X : Signed_32\n Y : Signed_32\nProduces Signed_32\nImplements\n Give (X + 3) * 4 - 8 / Y\nEnd Calc\n", ["sadd.with.overflow.i32", "smul.with.overflow.i32", "sdiv i32", "ssub.with.overflow.i32"]),
     "left_associative_subtraction": ("Block F Takes\n A : Signed_32\n B : Signed_32\n C : Signed_32\nProduces Signed_32\nImplements\n Give A - B - C\nEnd F\n", ["ssub.with.overflow.i32"]),
-    "boolean_and_not": ("Block Test Takes\n A : Boolean\n B : Boolean\nProduces Boolean\nImplements\n Give Not A And B Or A\nEnd Test\n", ["and.rhs", "or.rhs", "xor i1"]),
+    "boolean_and_not": ("Block Test Takes\n A : Boolean\n B : Boolean\nProduces Boolean\nImplements\n Give not A and B or A\nEnd Test\n", ["and.rhs", "or.rhs", "xor i1"]),
     "boolean_equal": ("Block Test Takes\n A : Boolean\nProduces Boolean\nImplements\n Give A == False\nEnd Test\n", ["icmp eq i1"]),
     "locals_if_compare": ("Block Main Declares\n X : Signed_16\nImplements\n X = 9\n If X < 10\n X = X + 1\n End If\nEnd Main\n", ["alloca i16", "icmp slt i16", "if.end"]),
     "local_expression_initializers": ("Block Main Declares\n A : Signed_32 = 4\n B : Signed_32 = 5\n Total : Signed_32 = Add(A, B)\nImplements\n Print(Total)\nEnd Main\nBlock Add Takes\n A : Signed_32\n B : Signed_32\nProduces Signed_32\nImplements\n Give A + B\nEnd Add\n", ["store i32 4", "store i32 5", "call i32 @Add", "call i32 (ptr, ...) @printf"]),
@@ -39,35 +39,39 @@ positive = {
     "module_globals_and_constants": ("Module Example\nBlock Global\nDeclares\n Rate : Constant Unsigned_32 = 1000\n Count : Signed_32 = 4\n Label : Constant String = \"ready\\n\"\nEnd Global\nBlock Main\nImplements\n Count = Count + 1\n Print(Label)\nEnd Main\n", ["@Rate = constant i32 1000", "@Count = global i32 4", "@Label = constant ptr", "store i32"]),
     "enum_declaration_use": ("Enum Mode : Unsigned_8\n Idle = 0\n Flying = 2\nEnd Mode\nBlock Main Declares\n Current : Mode\nImplements\n Current = Mode.Flying\n If Current == Mode.Flying\n  Print(\"flying\")\n End If\nEnd Main\n", ["alloca i8", "store i8 2", "icmp eq i8"]),
     "enum_global_constant": ("Enum Mode : Unsigned_8\n Idle = 0\n Flying = 2\nEnd Mode\nBlock Global\nDeclares\n Default_Mode : Constant Mode = Mode.Idle\nEnd Global\nBlock Main Implements\nEnd Main\n", ["@Default_Mode = constant i8 0"]),
-    "record_field_read_write": ("Record Sensor_Data\n Roll : Float_32\n Pitch : Signed_32\nEnd Sensor_Data\nBlock Main Declares\n Sensor : Sensor_Data\n Value : Float_32\nImplements\n Sensor.Roll = 1.5\n Sensor.Pitch = 12\n Value = Sensor.Roll\nEnd Main\n", ["%Sensor_Data = type { float, i32 }", "getelementptr inbounds nuw %Sensor_Data", "store float 1.500000e+00"]),
-    "nested_record_field_read": ("Record Point\n X : Signed_32\nEnd Point\nRecord Sensor\n Position : Point\nEnd Sensor\nBlock Main Declares\n P : Point\n Device : Sensor\n X : Signed_32\nImplements\n P.X = 10\n Device.Position = P\n X = Device.Position.X\nEnd Main\n", ["%Point = type { i32 }", "%Sensor = type { %Point }", "getelementptr inbounds nuw %Sensor"]),
-    "global_record_zero_init": ("Record Pair\n Left : Signed_32\n Right : Signed_32\nEnd Pair\nBlock Global\nDeclares\n Shared : Pair\nEnd Global\nBlock Main Implements\n Shared.Left = 5\nEnd Main\n", ["@Shared = global %Pair zeroinitializer", "store i32 5, ptr @Shared"]),
+    "record_field_read_write": ("Record Sensor_Data\n Roll : Float_32\n Pitch : Signed_32\nEnd Sensor_Data\nBlock Main Declares\n Sensor : Sensor_Data\n Value : Float_32\nImplements\n Sensor.Roll = 1.5\n Sensor.Pitch = 12\n Value = Sensor.Roll\nEnd Main\n", [".Sensor_Data = type { float, i32 }", "getelementptr inbounds nuw %record_field_read_write.Sensor_Data", "store float 1.500000e+00"]),
+    "nested_record_field_read": ("Record Point\n X : Signed_32\nEnd Point\nRecord Sensor\n Position : Point\nEnd Sensor\nBlock Main Declares\n P : Point\n Device : Sensor\n X : Signed_32\nImplements\n P.X = 10\n Device.Position = P\n X = Device.Position.X\nEnd Main\n", [".Point = type { i32 }", ".Sensor = type { %nested_record_field_read.Point }", "getelementptr inbounds nuw %nested_record_field_read.Sensor"]),
+    "global_record_zero_init": ("Record Pair\n Left : Signed_32\n Right : Signed_32\nEnd Pair\nBlock Global\nDeclares\n Shared : Pair\nEnd Global\nBlock Main Implements\n Shared.Left = 5\nEnd Main\n", ["@Shared = global %global_record_zero_init.Pair zeroinitializer", "store i32 5, ptr @Shared"]),
     "constant_prefix_global_and_write_uart": ("Module UartTest\nBlock Global\nDeclares\n BAUD : Constant Signed_32 = 115200\n PIN : Constant Signed_32 = 25\n State : Signed_32 = 1\nEnd Global\nBlock Main\nDeclares\n Msg : String = \"RP2040\"\n Count : Signed_32 = 10\n Local_Const : Constant Signed_32 = 999\nImplements\n Write_UART(\"Baud: <BAUD>, Pin: <PIN>, Local: <Local_Const>\")\n Write_UART(Msg)\n Write_UART(123)\n Write_UART(\"Count: <Count>\")\nEnd Main\n", ["@BAUD = constant i32 115200", "@PIN = constant i32 25", "@State = global i32 1", "call i32 (ptr, ...) @printf"]),
     "give_inside_loop": ("Block Value Produces Signed_8\nImplements\n Loop\n  Give 7\n End Loop\nEnd Value\n", ["define i8 @Value", "ret i8"]),
     "pointer_address_and_deref": ("Block Main Declares\n X : Signed_32 = 10\n P : Pointer[Signed_32]\nImplements\n P = Address(X)\n Deref(P) = 42\n Print(X)\nEnd Main\n", ["store i32 42", "call i32 (ptr, ...) @printf"]),
-    "pointer_record_fields": ("Record Point\n X : Signed_32\n Y : Signed_32\nEnd Point\nBlock Main Declares\n Pt : Point\n Ptr : Pointer[Point]\nImplements\n Pt.X = 0\n Pt.Y = 0\n Ptr = Address(Pt)\n Deref(Ptr).X = 100\n Deref(Ptr).Y = 200\n Print(Pt)\nEnd Main\n", ["getelementptr inbounds nuw %Point", "Point{"]),
-    "block_gives_record": ("Record Point\n X : Signed_32\n Y : Signed_32\nEnd Point\nBlock MakePoint Takes\n X : Signed_32\n Y : Signed_32\nProduces Point\nDeclares\n P : Point\nImplements\n P.X = X\n P.Y = Y\n Give P\nEnd MakePoint\nBlock Main Declares\n Pt : Point\nImplements\n Pt = MakePoint(1, 2)\n Print(Pt)\nEnd Main\n", ["define %Point @MakePoint", "call %Point @MakePoint", "ret %Point"]),
+    "pointer_record_fields": ("Record Point\n X : Signed_32\n Y : Signed_32\nEnd Point\nBlock Main Declares\n Pt : Point\n Ptr : Pointer[Point]\nImplements\n Pt.X = 0\n Pt.Y = 0\n Ptr = Address(Pt)\n Deref(Ptr).X = 100\n Deref(Ptr).Y = 200\n Print(Pt)\nEnd Main\n", ["getelementptr inbounds nuw %pointer_record_fields.Point", "Point{"]),
+    "block_gives_record": ("Record Point\n X : Signed_32\n Y : Signed_32\nEnd Point\nBlock MakePoint Takes\n X : Signed_32\n Y : Signed_32\nProduces Point\nDeclares\n P : Point\nImplements\n P.X = X\n P.Y = Y\n Give P\nEnd MakePoint\nBlock Main Declares\n Pt : Point\nImplements\n Pt = MakePoint(1, 2)\n Print(Pt)\nEnd Main\n", ["define %block_gives_record.Point @MakePoint", "call %block_gives_record.Point @MakePoint", "ret %block_gives_record.Point"]),
 }
 for bits in (8, 16, 32, 64):
     positive[f"signed_width_{bits}"] = (f"Block F Produces Signed_{bits}\nImplements\n Give 1\nEnd F\n", [f"define i{bits} @F"])
     positive[f"unsigned_width_{bits}"] = (f"Block F Produces Unsigned_{bits}\nImplements\n Give 1\nEnd F\n", [f"define i{bits} @F"])
 positive["unsigned_ops"] = ("Block F Takes\n A : Unsigned_32\n B : Unsigned_32\nProduces Boolean\nImplements\n Give A / B < A\nEnd F\n", ["udiv i32", "icmp ult i32"])
 positive["signed_ops"] = ("Block F Takes\n A : Signed_32\n B : Signed_32\nProduces Boolean\nImplements\n Give A / B < A\nEnd F\n", ["sdiv i32", "icmp slt i32"])
-positive["semicolon_and_comments"] = ("Block Main # hi\nDeclares\n X : Signed_32\nImplements\n X = 1; // line\nEnd Main\n", ["define void @Main"])
+positive["newline_statements_and_comments"] = ("Block Main # hi\nDeclares\n X : Signed_32\nImplements\n X = 1 # line\nEnd Main\n", ["define void @Main"])
 positive["innermost_exit_skip"] = ("Block Main\nImplements\n Loop\n  Loop\n   Exit\n   Skip\n  End Loop\n  Skip\n End Loop\nEnd Main\n", ["loop.header", "loop.exit"])
-positive["bitwise_and_or_xor_not"] = ("Block Bits Takes\n A : Signed_32\n B : Signed_32\nProduces Signed_32\nImplements\n Give (A & B) | (A ^ B) | ~A\nEnd Bits\n", ["and i32", "or i32", "xor i32"])
-positive["shifts_lsl_lsr"] = ("Block Shifts Takes\n A : Signed_32\n B : Unsigned_32\nProduces Signed_32\nImplements\n Give (A LSL 2) + ((A LSR 1) & 255)\nEnd Shifts\n", ["shl i32", "ashr i32", "and i32"])
+positive["bitwise_and_or_xor_not"] = ("Block Bits Takes\n A : Signed_32\n B : Signed_32\nProduces Signed_32\nImplements\n Give (A AND B) OR (A XOR B) OR NOT A\nEnd Bits\n", ["and i32", "or i32", "xor i32"])
+positive["bitwise_word_operators"] = ("Block Bits Takes\n A : Signed_32\n B : Signed_32\nProduces Signed_32\nImplements\n Give (A AND B) OR (A XOR B)\nEnd Bits\n", ["and i32", "or i32", "xor i32"])
+positive["bitwise_word_not"] = ("Block Invert Takes\n B : Signed_32\nProduces Signed_32\nImplements\n Give NOT B\nEnd Invert\n", ["xor i32"])
+positive["string_index_returns_character"] = ("Block Main Declares\n S : String = \"A\"\n C : Character\nImplements\n C = S[1]\nEnd Main\n", ["zext i8", "store i32"])
+positive["shifts_lsl_lsr"] = ("Block Shifts Takes\n A : Signed_32\n B : Unsigned_32\nProduces Signed_32\nImplements\n Give (A LSL 2) + ((A LSR 1) AND 255)\nEnd Shifts\n", ["shl i32", "ashr i32", "and i32"])
 positive["shifts_unsigned_lsr"] = ("Block UShifts Takes\n A : Unsigned_32\nProduces Unsigned_32\nImplements\n Give A LSR 2\nEnd UShifts\n", ["lshr i32"])
 positive["modulo_operators"] = ("Block Rem Takes\n A : Signed_32\n B : Signed_32\nProduces Signed_32\nImplements\n Give (A Mod 10) + (B % 4)\nEnd Rem\n", ["srem i32"])
 positive["else_if_ladder"] = ("Block Classify Takes\n Score : Signed_32\nProduces Signed_32\nImplements\n If Score >= 90\n  Give 1\n Else If Score >= 75\n  Give 2\n Else If Score >= 50\n  Give 3\n Else\n  Give 4\n End If\nEnd Classify\n", ["if.then", "if.else", "ret i32 1", "ret i32 2", "ret i32 3", "ret i32 4"])
 positive["pointer_syntax_postfix"] = ("Block Main Declares\n X : Signed_32 = 42\n Ptr : Signed_32 Pointer = Address(X)\nImplements\n Print(Deref(Ptr))\nEnd Main\n", ["alloca i32", "store ptr", "call i32 (ptr, ...) @printf"])
+positive["string_to_byte_pointer_cast"] = ("Block Main Takes\n Msg : String\nDeclares\n Ptr : Unsigned_8 Pointer\nImplements\n Ptr = Msg as Unsigned_8 Pointer\nEnd Main\n", ["store ptr"])
 positive["array_and_slice"] = ("Block Main Declares\n Arr : Signed_32 Array[3]\n Slc : Signed_32 Slice\nImplements\n Arr[1] = 10\n Slc = Slice(Arr)\n Print(Slc[1])\n Print(Slc.Length)\nEnd Main\n", ["alloca [3 x i32]", "alloca { ptr, i64 }", "getelementptr"])
-positive["string_indexing_returns_byte"] = ("Block Main Declares\n S : String = \"Loom\"\n First : Unsigned_8\nImplements\n First = S[1]\n Print(First)\n Print(S.Length)\nEnd Main\n", ["str.byte", "call i64 @strlen"])
+positive["string_indexing_returns_byte"] = ("Block Main Declares\n S : String = \"Loom\"\n First : Character\nImplements\n First = S[1]\n Print(First)\n Print(S.Length)\nEnd Main\n", ["str.byte", "call i64 @strlen"])
 positive["character_cast_valid_scalar"] = ("Block Main Declares\n C : Character = Cast[Character](233)\n Zero : Character = Cast[Character](-0)\nImplements\n Print(C)\n Print(Zero)\nEnd Main\n", ["store i32 233", "store i32 0"])
 positive["default_uninitialized_null_pointer"] = ("Block Main Declares\n Ptr : Signed_32 Pointer = Null\nImplements\n Print(Ptr)\nEnd Main\n", ["ptr.null", "Null"])
 positive["ensure_statement"] = ("Block Main Implements\n Ensure { Print(1) }\n Print(2)\nEnd Main\n", ["call i32 (ptr, ...) @printf"])
 positive["cast_widening"] = ("Block Main Declares\n Small : Signed_16 = 12\n Big : Signed_64\nImplements\n Big = Cast[Signed_64](Small)\n Print(Big)\nEnd Main\n", ["sext i16", "to i64"])
-positive["null_pointer_and_short_circuit"] = ("Block Main Declares\n Ptr : Signed_32 Pointer = Null\nImplements\n If Ptr != Null And Deref(Ptr) == 100\n  Print(1)\n End If\nEnd Main\n", ["icmp ne ptr", "and.rhs", "and.merge"])
+positive["null_pointer_and_short_circuit"] = ("Block Main Declares\n Ptr : Signed_32 Pointer = Null\nImplements\n If Ptr != Null and Deref(Ptr) == 100\n  Print(1)\n End If\nEnd Main\n", ["icmp ne ptr", "and.rhs", "and.merge"])
 positive["extern_block_puts"] = ("Extern Block puts Takes\n S : String\nProduces Signed_32\nEnd puts\nBlock Main Declares\n Res : Signed_32\nImplements\n Res = puts(\"Hello\")\nEnd Main\n", ["declare i32 @puts(ptr)", "call i32 @puts"])
 positive["array_literal_initializer"] = ("Block Main Declares\n Arr : Signed_32 Array[3] = {10, 20, 30}\nImplements\n Print(Arr[1])\n Print(Arr[2])\n Print(Arr[3])\nEnd Main\n", ["alloca [3 x i32]"])
 positive["write_string_interpolation"] = ("Record Vec\n X : Signed_32\n Y : Signed_32\nEnd Vec\nBlock Main Declares\n A : Signed_32 = 42\n V : Vec\nImplements\n V.X = 10\n V.Y = 20\n Print(\"Val: <A> | Vec: <V.X>, <V.Y>\")\nEnd Main\n", ["printf"])
@@ -82,7 +86,7 @@ negative = {
     "mismatched_end": ("Block Main\nImplements\nEnd Other\n", "mismatched block ending"),
     "unexpected_end": ("End Main\n", "unexpected End"),
     "duplicate_function": ("Block A\nImplements\nEnd A\nBlock A\nImplements\nEnd A\n", "duplicate function"),
-    "bitwise_non_integer": ("Block Main\nDeclares\n F : Float_32 = 1.0\nImplements\n F = F & 1.0\nEnd Main\n", "operator '&' requires integer operands"),
+    "bitwise_non_integer": ("Block Main\nDeclares\n F : Float_32 = 1.0\nImplements\n F = F AND 1.0\nEnd Main\n", "operator 'AND' requires integer operands"),
     "shift_non_integer": ("Block Main\nDeclares\n F : Float_32 = 1.0\nImplements\n F = F LSL 2\nEnd Main\n", "shift operator 'LSL' requires integer operands"),
     "duplicate_param": ("Block A Takes\n X : Signed_32\n X : Signed_32\nImplements\nEnd A\n", "duplicate parameter"),
     "duplicate_local": ("Block A Declares\n X : Signed_32\n X : Signed_32\nImplements\nEnd A\n", "duplicate local"),
@@ -106,7 +110,10 @@ negative = {
     "unresolved_call": ("Block Main Declares\n X : Signed_32\nImplements\n X = Missing(1)\nEnd Main\n", "unresolved block call 'Missing'"),
     "call_keyword_function_rejected": ("Block Add Takes\n X : Signed_32\nProduces Signed_32\nImplements\n Give X + 1\nEnd Add\nBlock Main Declares\n Y : Signed_32\nImplements\n Y = Call Add(41)\nEnd Main\n", "the 'call' keyword has been removed"),
     "call_keyword_procedure_rejected": ("Block Log Implements\n Print(\"hi\")\nEnd Log\nBlock Main Implements\n Call Log()\nEnd Main\n", "the 'call' keyword has been removed"),
-    "keyword_case_sensitivity": ("block Main Implements\nEnd Main\n", "expected Block"),
+    "keyword_case_sensitivity": ("block Main Implements\nEnd Main\n", "non-canonical casing"),
+    "lowercase_control_alias_rejected": ("Block Main\nImplements\n if True\n End If\nEnd Main\n", "non-canonical casing"),
+    "pascalcase_logical_alias_rejected": ("Block Main\nImplements\n If True And False\n End If\nEnd Main\n", "non-canonical casing"),
+    "semicolon_rejected": ("Block Main\nImplements\n Print(1); Print(2)\nEnd Main\n", "semicolons are not part of Loom syntax"),
     "float32_without_underscore": ("Block Main Declares\n F : Float32\nImplements\nEnd Main\n", "unsupported type 'Float32'"),
     "deref_non_pointer": ("Block Main Declares\n X : Signed_32 = 5\nImplements\n Print(Deref(X))\nEnd Main\n", "Deref() requires a pointer type"),
     "wrong_call_arity": ("Block A Takes\n X : Signed_32\nProduces Signed_32\nImplements\n Give X\nEnd A\nBlock Main Declares\n Y : Signed_32\nImplements\n Y = A()\nEnd Main\n", "expects 1 arguments, got 0"),
@@ -128,10 +135,9 @@ negative = {
     "ensure_give_rejected": ("Block Main Produces Signed_32 Implements\n Ensure { Give 1 }\n Give 2\nEnd Main\n", "control-flow statements are not valid inside ensure"),
     "array_index_not_integer": ("Block Main Declares\n Arr : Signed_32 Array[3]\nImplements\n Arr[\"zero\"] = 1\nEnd Main\n", "array/slice index must be an integer"),
     "missing_module_header": ("Block Main Implements\nEnd Main\n", "Every Loom file must begin with 'Module <module_name>' at the top of the file"),
-    "array_index_zero_rejected": ("Block Main Declares\n Arr : Signed_32 Array[3]\nImplements\n Arr[0] = 1\nEnd Main\n", "1-based indexing requires indices >= 1; index 0 is out of bounds"),
+    "array_index_zero_rejected": ("Block Main Declares\n Arr : Signed_32 Array[3]\nImplements\n Arr[0] = 1\nEnd Main\n", "Index 0 out of bounds for 1-based array length 3"),
     "array_index_negative_rejected": ("Block Main Declares\n Arr : Signed_32 Array[3]\nImplements\n Arr[-1] = 1\nEnd Main\n", "1-based indexing requires indices >= 1; negative indices are out of bounds"),
-    "array_index_exceeds_bounds": ("Block Main Declares\n Arr : Signed_32 Array[3]\nImplements\n Arr[4] = 1\nEnd Main\n", "exceeds array length 3"),
-    "string_index_is_not_character": ("Block Main Declares\n S : String = \"é\"\n C : Character\nImplements\n C = S[1]\nEnd Main\n", "expected Character, found Unsigned_8"),
+    "array_index_exceeds_bounds": ("Block Main Declares\n Arr : Signed_32 Array[3]\nImplements\n Arr[4] = 1\nEnd Main\n", "Index 4 out of bounds for 1-based array length 3"),
     "string_index_assignment_rejected": ("Block Main Declares\n S : String = \"hi\"\nImplements\n S[1] = 'H'\nEnd Main\n", "String characters are read-only"),
     "null_is_not_a_declarable_type": ("Block Main Declares\n N : Null\nImplements\nEnd Main\n", "'Null' is a pointer literal, not a declarable type"),
     "array_literal_size_mismatch": ("Block Main Declares\n Arr : Signed_32 Array[3] = {1, 2}\nImplements\nEnd Main\n", "array literal has 2 elements, but expected 3"),

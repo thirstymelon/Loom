@@ -119,17 +119,17 @@ char* loom_text_subslice(LoomText* t, int64_t start, int64_t end) {
         if (empty) empty[0] = '\0';
         return empty;
     }
-    if (start < 1) start = 1;
+    if (start < 0) start = 0;
     if (end > (int64_t)t->length) end = (int64_t)t->length;
-    if (start > end) {
+    if (start >= end) {
         char* empty = (char*)malloc(1);
         if (empty) empty[0] = '\0';
         return empty;
     }
-    int64_t len = end - start + 1;
+    int64_t len = end - start;
     char* res = (char*)malloc((size_t)len + 1);
     if (!res) loom_runtime_abort("could not allocate Text subslice");
-    memcpy(res, t->data + (start - 1), (size_t)len);
+    memcpy(res, t->data + start, (size_t)len);
     res[len] = '\0';
     return res;
 }
@@ -137,6 +137,155 @@ char* loom_text_subslice(LoomText* t, int64_t start, int64_t end) {
 int loom_text_contains(LoomText* t, const char* sub) {
     if (!t || !t->data || !sub) return 0;
     return strstr(t->data, sub) != NULL ? 1 : 0;
+}
+
+void loom_text_from_cstr(LoomText* out, const char* s) {
+    if (!out) return;
+    uint64_t len = s ? (uint64_t)strlen(s) : 0;
+    loom_text_init(out, len + 1 > 64 ? len + 1 : 64);
+    if (s && len > 0) {
+        memcpy(out->data, s, (size_t)len);
+        out->length = len;
+        out->data[len] = '\0';
+    }
+}
+
+void loom_text_substr(LoomText* out, const char* data, uint64_t len, uint64_t start1, uint64_t end1) {
+    if (!out) return;
+    if (!data || len == 0 || start1 == 0 || end1 < start1 || start1 > len) {
+        loom_text_init(out, 64);
+        return;
+    }
+    uint64_t s0 = start1 - 1;
+    uint64_t e0 = end1 > len ? len : end1;
+    uint64_t sublen = e0 > s0 ? (e0 - s0) : 0;
+    loom_text_init(out, sublen + 1 > 64 ? sublen + 1 : 64);
+    if (sublen > 0) {
+        memcpy(out->data, data + s0, (size_t)sublen);
+        out->length = sublen;
+        out->data[sublen] = '\0';
+    }
+}
+
+int loom_text_eq(const char* a, uint64_t alen, const char* b, uint64_t blen) {
+    if (alen != blen) return 0;
+    if (alen == 0) return 1;
+    if (!a || !b) return 0;
+    return memcmp(a, b, (size_t)alen) == 0 ? 1 : 0;
+}
+
+int loom_text_starts_with(const char* data, uint64_t len, const char* p, uint64_t plen) {
+    if (plen == 0) return 1;
+    if (!data || !p || plen > len) return 0;
+    return memcmp(data, p, (size_t)plen) == 0 ? 1 : 0;
+}
+
+int loom_text_ends_with(const char* data, uint64_t len, const char* s, uint64_t slen) {
+    if (slen == 0) return 1;
+    if (!data || !s || slen > len) return 0;
+    return memcmp(data + (len - slen), s, (size_t)slen) == 0 ? 1 : 0;
+}
+
+uint64_t loom_text_find(const char* data, uint64_t len, const char* pat, uint64_t patlen) {
+    if (patlen == 0) return 1;
+    if (!data || !pat || patlen > len) return 0;
+    for (uint64_t i = 0; i <= len - patlen; ++i) {
+        if (memcmp(data + i, pat, (size_t)patlen) == 0) return i + 1;
+    }
+    return 0;
+}
+
+static int loom_is_ascii_ws(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+void loom_text_trim(LoomText* out, const char* data, uint64_t len) {
+    if (!out) return;
+    if (!data || len == 0) {
+        loom_text_init(out, 64);
+        return;
+    }
+    uint64_t start = 0;
+    while (start < len && loom_is_ascii_ws((unsigned char)data[start])) start++;
+    uint64_t end = len;
+    while (end > start && loom_is_ascii_ws((unsigned char)data[end - 1])) end--;
+    uint64_t sublen = end - start;
+    loom_text_init(out, sublen + 1 > 64 ? sublen + 1 : 64);
+    if (sublen > 0) {
+        memcpy(out->data, data + start, (size_t)sublen);
+        out->length = sublen;
+        out->data[sublen] = '\0';
+    }
+}
+
+void loom_text_split(LoomVector* out, const char* data, uint64_t len, const char* delim, uint64_t dlen) {
+    if (!out) return;
+    loom_vec_init(out, 8, (uint32_t)sizeof(LoomText), (uint32_t)_Alignof(LoomText));
+    out->length = 0;
+    if (!data) return;
+    if (!delim || dlen == 0) {
+        LoomText whole;
+        loom_text_init(&whole, len + 1 > 64 ? len + 1 : 64);
+        if (len > 0) {
+            memcpy(whole.data, data, (size_t)len);
+            whole.length = len;
+            whole.data[len] = '\0';
+        }
+        loom_vec_append(out, &whole);
+        return;
+    }
+    uint64_t pos = 0;
+    while (pos <= len) {
+        uint64_t found = len;
+        if (pos + dlen <= len) {
+            for (uint64_t i = pos; i <= len - dlen; ++i) {
+                if (memcmp(data + i, delim, (size_t)dlen) == 0) {
+                    found = i;
+                    break;
+                }
+            }
+        }
+        uint64_t partLen = found - pos;
+        LoomText part;
+        loom_text_init(&part, partLen + 1 > 64 ? partLen + 1 : 64);
+        if (partLen > 0) {
+            memcpy(part.data, data + pos, (size_t)partLen);
+            part.length = partLen;
+            part.data[partLen] = '\0';
+        }
+        loom_vec_append(out, &part);
+        if (found == len) break;
+        pos = found + dlen;
+    }
+}
+
+void loom_text_append_char_utf8(LoomText* t, uint32_t cp) {
+    if (!t) return;
+    char buf[4];
+    uint64_t n = 0;
+    if (cp <= 0xFF) {
+        buf[0] = (char)cp;
+        n = 1;
+    } else if (cp <= 0x7FF) {
+        buf[0] = (char)(0xC0 | (cp >> 6));
+        buf[1] = (char)(0x80 | (cp & 0x3F));
+        n = 2;
+    } else if (cp <= 0xFFFF) {
+        buf[0] = (char)(0xE0 | (cp >> 12));
+        buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[2] = (char)(0x80 | (cp & 0x3F));
+        n = 3;
+    } else if (cp <= 0x10FFFF) {
+        buf[0] = (char)(0xF0 | (cp >> 18));
+        buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[3] = (char)(0x80 | (cp & 0x3F));
+        n = 4;
+    } else {
+        buf[0] = '?';
+        n = 1;
+    }
+    loom_text_append_buf(t, buf, n);
 }
 
 uint64_t loom_text_index(LoomText* t, const char* sub) {
@@ -249,11 +398,11 @@ void* loom_vec_grow(LoomVector* v) {
     return v->data;
 }
 
-void* loom_vec_get(LoomVector* v, uint64_t one_based_idx) {
-    if (!v || !v->data || one_based_idx < 1 || one_based_idx > v->length) {
-        loom_panic_bounds("<vector>", 0, (int64_t)one_based_idx, (int64_t)(v ? v->length : 0));
+void* loom_vec_get(LoomVector* v, uint64_t zero_based_idx) {
+    if (!v || !v->data || zero_based_idx >= v->length) {
+        loom_panic_bounds("<vector>", 0, (int64_t)zero_based_idx, (int64_t)(v ? v->length : 0));
     }
-    return (char*)v->data + (one_based_idx - 1) * (uint64_t)v->elem_size;
+    return (char*)v->data + zero_based_idx * (uint64_t)v->elem_size;
 }
 
 void loom_vec_append(LoomVector* v, const void* elem_val) {
@@ -371,8 +520,14 @@ void loom_vec_clear(LoomVector* v) {
 
 void loom_vec_clone(LoomVector* dest, const LoomVector* src) {
     if (!dest || !src) return;
-    loom_vec_init(dest, src->capacity, src->elem_size, src->elem_align);
+    uint64_t cap = src->capacity > 0 ? src->capacity : (src->length > 0 ? src->length : 4);
+    uint64_t bytes = cap * (uint64_t)src->elem_size;
+    dest->data = bytes > 0 ? malloc((size_t)bytes) : NULL;
+    if (bytes > 0 && !dest->data) loom_panic("out of memory", 0, "loom_vec_clone failed");
     dest->length = src->length;
+    dest->capacity = cap;
+    dest->elem_size = src->elem_size;
+    dest->elem_align = src->elem_align;
     if (src->data && src->length > 0) {
         memcpy(dest->data, src->data, (size_t)(src->length * (uint64_t)src->elem_size));
     }

@@ -1,4 +1,5 @@
 #include <iostream>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <sstream>
@@ -249,6 +250,130 @@ static bool findDefinition(const std::string& text, const std::string& word, int
     return false;
 }
 
+static fs::path uriToPath(const std::string& uri) {
+    if (uri.rfind("file://", 0) != 0) return {};
+    std::string raw = uri.substr(7);
+    std::string decoded;
+    decoded.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '%' && i + 2 < raw.size() &&
+            std::isxdigit(static_cast<unsigned char>(raw[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(raw[i + 2]))) {
+            int hex = std::stoi(raw.substr(i + 1, 2), nullptr, 16);
+            decoded.push_back(static_cast<char>(hex));
+            i += 2;
+        } else {
+            decoded.push_back(raw[i]);
+        }
+    }
+    return fs::path(decoded);
+}
+
+static std::string shellEscape(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+}
+
+static void collectLoomProjectContext(const fs::path& docPath, std::vector<std::string>& extraFiles, bool& baremetal) {
+    if (docPath.empty()) return;
+    std::error_code ec;
+    fs::path dir = docPath.parent_path();
+    fs::path configPath;
+    for (int depth = 0; depth < 8 && !dir.empty(); ++depth) {
+        fs::path cand = dir / "config.toml";
+        if (fs::exists(cand, ec)) {
+            configPath = cand;
+            break;
+        }
+        if (dir == dir.parent_path()) break;
+        dir = dir.parent_path();
+    }
+    if (configPath.empty()) return;
+
+    fs::path projRoot = configPath.parent_path();
+    std::string toolchain;
+    std::string target;
+    std::ifstream in(configPath);
+    std::string line, section;
+    while (std::getline(in, line)) {
+        auto hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
+        auto trim = [](std::string s) {
+            std::size_t a = s.find_first_not_of(" \t\r\n");
+            if (a == std::string::npos) return std::string();
+            std::size_t b = s.find_last_not_of(" \t\r\n");
+            return s.substr(a, b - a + 1);
+        };
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = line.substr(1, line.size() - 2);
+            continue;
+        }
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = trim(line.substr(0, eq));
+        std::string val = trim(line.substr(eq + 1));
+        if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
+            val = val.substr(1, val.size() - 2);
+        }
+        if (section == "toolchain" && (key == "name" || key == "toolchain")) toolchain = val;
+        else if (section == "build" && key == "target") target = val;
+        else if (section == "build" && key == "baremetal" && val == "true") baremetal = true;
+    }
+
+    if (toolchain == "uno" || toolchain == "esp32" || toolchain == "rp2040" || toolchain == "stm32f411") baremetal = true;
+
+    fs::path srcDir = projRoot / "src";
+    if (fs::exists(srcDir, ec)) {
+        for (const auto& entry : fs::recursive_directory_iterator(srcDir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            if (entry.path().extension() == ".loom" && entry.path() != docPath) {
+                extraFiles.push_back(entry.path().string());
+            }
+        }
+    }
+
+    const char* homeEnv = std::getenv("HOME");
+    if (!homeEnv || toolchain.empty()) return;
+    fs::path sdkDir = fs::path(homeEnv) / ".loom" / "toolchains" / toolchain / "sdk";
+    if (!fs::exists(sdkDir, ec)) return;
+
+    std::string bspTarget;
+    if (toolchain == "uno" || target.find("avr") != std::string::npos) bspTarget = "avr";
+    else if (toolchain == "esp32" || target.find("esp") != std::string::npos || target.find("xtensa") != std::string::npos) bspTarget = "esp32";
+    else if (toolchain == "stm32f411" || target.find("thumbv7em") != std::string::npos || target.find("stm32") != std::string::npos) bspTarget = "stm32f411";
+    else if (toolchain == "rp2040" || target.find("thumb") != std::string::npos) bspTarget = "rp2040";
+
+    if (!bspTarget.empty()) {
+        fs::path bspDir = sdkDir / "targets" / bspTarget / "bsp";
+        if (fs::exists(bspDir, ec)) {
+            for (const auto& entry : fs::directory_iterator(bspDir, ec)) {
+                if (entry.is_regular_file(ec) && entry.path().extension() == ".loom") {
+                    extraFiles.push_back(entry.path().string());
+                }
+            }
+        }
+    }
+    if (!baremetal) {
+        for (const char* sub : {"core", "std"}) {
+            fs::path d = sdkDir / sub;
+            if (fs::exists(d, ec)) {
+                for (const auto& entry : fs::directory_iterator(d, ec)) {
+                    if (entry.is_regular_file(ec) && entry.path().extension() == ".loom") {
+                        extraFiles.push_back(entry.path().string());
+                    }
+                }
+            }
+        }
+    }
+}
+
 static void publishDiagnostics(const std::string& uri, const std::string& text) {
     // Write text to a temporary file and run loomc --check to gather diagnostic errors
     char tempPath[] = "/tmp/loom_lsp_check_XXXXXX.loom";
@@ -259,7 +384,18 @@ static void publishDiagnostics(const std::string& uri, const std::string& text) 
     fwrite(text.data(), 1, text.size(), f);
     fclose(f);
 
-    std::string cmd = "loomc --check " + std::string(tempPath) + " 2>&1";
+    fs::path docPath = uriToPath(uri);
+    std::vector<std::string> extraFiles;
+    bool baremetal = false;
+    collectLoomProjectContext(docPath, extraFiles, baremetal);
+
+    std::string cmd = "loomc --check";
+    if (baremetal) cmd += " --baremetal";
+    cmd += " " + shellEscape(tempPath);
+    for (const auto& ef : extraFiles) {
+        cmd += " " + shellEscape(ef);
+    }
+    cmd += " 2>&1";
     FILE* pipe = popen(cmd.c_str(), "r");
     std::string output;
     if (pipe) {
@@ -274,7 +410,7 @@ static void publishDiagnostics(const std::string& uri, const std::string& text) 
     std::string l;
     std::regex errRegex(R"(line\s+(\d+)(?::(\d+))?:\s*(?:(error|warning|note):\s*)?(.*))", std::regex::icase);
     std::regex modernRegex(R"(error\[([A-Z0-9]+)\]:\s*(.*))", std::regex::icase);
-    std::regex locRegex(R"(-->\s+.*:(\d+):(\d+))");
+    std::regex locRegex(R"(-->\s+(.*):(\d+):(\d+))");
 
     int pendingLine = -1;
     int pendingCol = 0;
@@ -285,16 +421,17 @@ static void publishDiagnostics(const std::string& uri, const std::string& text) 
         if (std::regex_search(l, m, modernRegex)) {
             pendingMsg = m[2].str();
         } else if (std::regex_search(l, m, locRegex)) {
-            pendingLine = std::max(0, std::stoi(m[1].str()) - 1);
-            pendingCol = std::max(0, std::stoi(m[2].str()) - 1);
-            if (!pendingMsg.empty()) {
+            std::string errFile = m[1].str();
+            pendingLine = std::max(0, std::stoi(m[2].str()) - 1);
+            pendingCol = std::max(0, std::stoi(m[3].str()) - 1);
+            if (!pendingMsg.empty() && (errFile == tempPath || errFile.find("loom_lsp_check_") != std::string::npos)) {
                 std::ostringstream d;
                 d << "{\"range\":{\"start\":{\"line\":" << pendingLine << ",\"character\":" << pendingCol
                   << "},\"end\":{\"line\":" << pendingLine << ",\"character\":" << (pendingCol + 5)
                   << "}},\"severity\":1,\"message\":\"" << escapeJson(pendingMsg) << "\"}";
                 diagItems.push_back(d.str());
-                pendingMsg.clear();
             }
+            pendingMsg.clear();
         } else if (std::regex_search(l, m, errRegex)) {
             int lineNum = std::max(0, std::stoi(m[1].str()) - 1);
             int colNum = m[2].matched ? std::max(0, std::stoi(m[2].str()) - 1) : 0;

@@ -101,10 +101,10 @@ Declares
     Out : Text
     I   : Unsigned_64 = 0
 Implements
-    If Off == 0 Or Len == 0
+    If Off == 0 or Len == 0
         Give Out
     End If
-    Loop while I < Len
+    Loop While I < Len
         Out += (This.Strings[Off + I] as Character)
         I = I + 1
     End Loop
@@ -123,7 +123,7 @@ Implements
     If Len != Key.Length
         Give False
     End If
-    Loop while I < Len
+    Loop While I < Len
         If This.Strings[Off + I] != Key[I + 1]
             Give False
         End If
@@ -312,7 +312,7 @@ Declares
     CC  : Signed_32 Vector = {}
     Lid : Signed_32
 Implements
-    If Parent_Id > 0 And Child_Id > 0
+    If Parent_Id > 0 and Child_Id > 0
         FC = Move This.First_Childs
         LC = Move This.Last_Childs
         NS = Move This.Next_Sibs
@@ -341,7 +341,7 @@ Block Set_Entry Takes
 Declares
     Off : Unsigned_64
 Implements
-    If Obj_Id > 0 And Val_Id > 0
+    If Obj_Id > 0 and Val_Id > 0
         Off = Doc.Intern_Text(Key)
         Doc.Set_Key_At(Val_Id, Off, Key.Length)
         Link_Child(Doc, Obj_Id, Val_Id)
@@ -381,20 +381,20 @@ Declares
     K_Off    : Unsigned_64
     K_Len    : Unsigned_64
 Implements
-    If Obj_Id <= 0 Or (Obj_Id as Unsigned_64) > This.Kinds.Length
+    If Obj_Id <= 0 or (Obj_Id as Unsigned_64) > This.Kinds.Length
         Give -1
     End If
     If This.Kinds[Obj_Id] != (Kind.Object_Val as Signed_32)
         Give -1
     End If
     Cur = This.First_Childs[Obj_Id]
-    Loop while Cur > 0
+    Loop While Cur > 0
         K_Off = This.Key_Offs[Cur]
         K_Len = This.Key_Lens[Cur]
         If K_Len == Key.Length
             Is_Match = True
             I = 0
-            Loop while I < K_Len
+            Loop While I < K_Len
                 If This.Strings[K_Off + I] != Key[I + 1]
                     Is_Match = False
                     Exit
@@ -419,11 +419,11 @@ Declares
     Cur : Signed_32
     Pos : Signed_32 = 1
 Implements
-    If Arr_Id <= 0 Or Idx <= 0 Or (Arr_Id as Unsigned_64) > This.Kinds.Length
+    If Arr_Id <= 0 or Idx <= 0 or (Arr_Id as Unsigned_64) > This.Kinds.Length
         Give -1
     End If
     Cur = This.First_Childs[Arr_Id]
-    Loop while Cur > 0
+    Loop While Cur > 0
         If Pos == Idx
             Give Cur
         End If
@@ -438,7 +438,7 @@ Block Length_Of Takes
     Node_Id : Signed_32
 Produces Signed_32
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > This.Kinds.Length
         Give 0
     End If
     Give This.Child_Counts[Node_Id]
@@ -449,7 +449,7 @@ Block Kind_Of Takes
     Node_Id : Signed_32
 Produces Kind
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > This.Kinds.Length
         Give Kind.Null_Val
     End If
     Give (This.Kinds[Node_Id] as Kind)
@@ -465,12 +465,12 @@ Declares
     Len : Unsigned_64
     I   : Unsigned_64 = 0
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > This.Kinds.Length
         Give Out
     End If
     Off = This.Str_Offs[Node_Id]
     Len = This.Str_Lens[Node_Id]
-    Loop while I < Len
+    Loop While I < Len
         Out += (This.Strings[Off + I] as Character)
         I = I + 1
     End Loop
@@ -482,7 +482,7 @@ Block As_Int Takes
     Node_Id : Signed_32
 Produces Signed_64
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > This.Kinds.Length
         Give 0
     End If
     Give This.Ints[Node_Id]
@@ -493,7 +493,7 @@ Block As_Bool Takes
     Node_Id : Signed_32
 Produces Boolean
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > This.Kinds.Length
         Give False
     End If
     Give This.Bools[Node_Id]
@@ -504,7 +504,7 @@ Block As_Float Takes
     Node_Id : Signed_32
 Produces Float_64
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > This.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > This.Kinds.Length
         Give 0.0
     End If
     Give This.Floats[Node_Id]
@@ -515,9 +515,9 @@ Block Skip_Ws Takes
 Declares
     Ch : Unsigned_8
 Implements
-    Loop while St.Pos <= St.Len
+    Loop While St.Pos <= St.Len
         Ch = St.Src[St.Pos]
-        If Ch == 32 Or Ch == 9 Or Ch == 10 Or Ch == 13
+        If Ch == 32 or Ch == 9 or Ch == 10 or Ch == 13
             St.Pos = St.Pos + 1
         Else
             Exit
@@ -529,13 +529,13 @@ Block Hex_Digit Takes
     Ch : Unsigned_8
 Produces Signed_32
 Implements
-    If Ch >= 48 And Ch <= 57
+    If Ch >= 48 and Ch <= 57
         Give (Ch - 48) as Signed_32
     End If
-    If Ch >= 65 And Ch <= 70
+    If Ch >= 65 and Ch <= 70
         Give ((Ch - 65) + 10) as Signed_32
     End If
-    If Ch >= 97 And Ch <= 102
+    If Ch >= 97 and Ch <= 102
         Give ((Ch - 97) + 10) as Signed_32
     End If
     Give -1
@@ -548,12 +548,12 @@ Implements
     If Cp <= 0x7F
         Out += (Cp as Character)
     Else If Cp <= 0x7FF
-        Out += ((0xC0 | ((Cp LSR 6) & 0x1F)) as Character)
-        Out += ((0x80 | (Cp & 0x3F)) as Character)
+        Out += ((0xC0 OR ((Cp LSR 6) AND 0x1F)) as Character)
+        Out += ((0x80 OR (Cp AND 0x3F)) as Character)
     Else
-        Out += ((0xE0 | ((Cp LSR 12) & 0x0F)) as Character)
-        Out += ((0x80 | ((Cp LSR 6) & 0x3F)) as Character)
-        Out += ((0x80 | (Cp & 0x3F)) as Character)
+        Out += ((0xE0 OR ((Cp LSR 12) AND 0x0F)) as Character)
+        Out += ((0x80 OR ((Cp LSR 6) AND 0x3F)) as Character)
+        Out += ((0x80 OR (Cp AND 0x3F)) as Character)
     End If
 End Append_Utf8
 
@@ -568,11 +568,11 @@ Declares
     K   : Unsigned_64
     D   : Signed_32
 Implements
-    If St.Pos > St.Len Or St.Src[St.Pos] != 34
+    If St.Pos > St.Len or St.Src[St.Pos] != 34
         Give 2
     End If
     St.Pos = St.Pos + 1
-    Loop while St.Pos <= St.Len
+    Loop While St.Pos <= St.Len
         Ch = St.Src[St.Pos]
         If Ch == 34
             St.Pos = St.Pos + 1
@@ -610,12 +610,12 @@ Implements
                 End If
                 Cp = 0
                 K = 0
-                Loop while K < 4
+                Loop While K < 4
                     D = Hex_Digit(St.Src[St.Pos + K])
                     If D < 0
                         Give 4
                     End If
-                    Cp = (Cp LSL 4) | (D as Unsigned_32)
+                    Cp = (Cp LSL 4) OR (D as Unsigned_32)
                     K = K + 1
                 End Loop
                 St.Pos = St.Pos + 4
@@ -648,13 +648,13 @@ Declares
     Pow10      : Float_64 = 1.0
     K          : Signed_64 = 0
 Implements
-    If St.Pos <= St.Len And St.Src[St.Pos] == 45
+    If St.Pos <= St.Len and St.Src[St.Pos] == 45
         Neg = True
         St.Pos = St.Pos + 1
     End If
-    Loop while St.Pos <= St.Len
+    Loop While St.Pos <= St.Len
         Ch = St.Src[St.Pos]
-        If Ch >= 48 And Ch <= 57
+        If Ch >= 48 and Ch <= 57
             Has_Digits = True
             Int_Acc = (Int_Acc * 10) + ((Ch - 48) as Signed_64)
             Float_Acc = (Float_Acc * 10.0) + ((Ch - 48) as Float_64)
@@ -663,16 +663,16 @@ Implements
             Exit
         End If
     End Loop
-    If Not Has_Digits
+    If not Has_Digits
         Give Json_Error.Err_Invalid_Number
     End If
-    If St.Pos <= St.Len And St.Src[St.Pos] == 46
+    If St.Pos <= St.Len and St.Src[St.Pos] == 46
         Is_Float = True
         St.Pos = St.Pos + 1
         Has_Digits = False
-        Loop while St.Pos <= St.Len
+        Loop While St.Pos <= St.Len
             Ch = St.Src[St.Pos]
-            If Ch >= 48 And Ch <= 57
+            If Ch >= 48 and Ch <= 57
                 Has_Digits = True
                 Float_Acc = Float_Acc + (((Ch - 48) as Float_64) / Frac_Div)
                 Frac_Div = Frac_Div * 10.0
@@ -681,21 +681,21 @@ Implements
                 Exit
             End If
         End Loop
-        If Not Has_Digits
+        If not Has_Digits
             Give Json_Error.Err_Invalid_Number
         End If
     End If
-    If St.Pos <= St.Len And (St.Src[St.Pos] == 101 Or St.Src[St.Pos] == 69)
+    If St.Pos <= St.Len and (St.Src[St.Pos] == 101 or St.Src[St.Pos] == 69)
         Is_Float = True
         St.Pos = St.Pos + 1
-        If St.Pos <= St.Len And (St.Src[St.Pos] == 45 Or St.Src[St.Pos] == 43)
+        If St.Pos <= St.Len and (St.Src[St.Pos] == 45 or St.Src[St.Pos] == 43)
             Exp_Neg = St.Src[St.Pos] == 45
             St.Pos = St.Pos + 1
         End If
         Has_Digits = False
-        Loop while St.Pos <= St.Len
+        Loop While St.Pos <= St.Len
             Ch = St.Src[St.Pos]
-            If Ch >= 48 And Ch <= 57
+            If Ch >= 48 and Ch <= 57
                 Has_Digits = True
                 Exp_Val = (Exp_Val * 10) + ((Ch - 48) as Signed_64)
                 St.Pos = St.Pos + 1
@@ -703,10 +703,10 @@ Implements
                 Exit
             End If
         End Loop
-        If Not Has_Digits
+        If not Has_Digits
             Give Json_Error.Err_Invalid_Number
         End If
-        Loop while K < Exp_Val
+        Loop While K < Exp_Val
             Pow10 = Pow10 * 10.0
             K = K + 1
         End Loop
@@ -772,7 +772,7 @@ Implements
         Obj_Id = Doc.Make_Object()
         St.Pos = St.Pos + 1
         Skip_Ws(St)
-        If St.Pos <= St.Len And St.Src[St.Pos] == 125
+        If St.Pos <= St.Len and St.Src[St.Pos] == 125
             St.Pos = St.Pos + 1
             Give Obj_Id
         End If
@@ -785,12 +785,12 @@ Implements
                 Exit
             End If
             Skip_Ws(St)
-            If St.Pos > St.Len Or St.Src[St.Pos] != 58
+            If St.Pos > St.Len or St.Src[St.Pos] != 58
                 Err_Code = 2
                 Exit
             End If
             St.Pos = St.Pos + 1
-            Child_Id = try Parse_Value(St, Doc, Depth + 1)
+            Child_Id = Try Parse_Value(St, Doc, Depth + 1)
             Set_Entry(Doc, Obj_Id, Key, Child_Id)
             Skip_Ws(St)
             If St.Pos > St.Len
@@ -821,12 +821,12 @@ Implements
         Arr_Id = Doc.Make_Array()
         St.Pos = St.Pos + 1
         Skip_Ws(St)
-        If St.Pos <= St.Len And St.Src[St.Pos] == 93
+        If St.Pos <= St.Len and St.Src[St.Pos] == 93
             St.Pos = St.Pos + 1
             Give Arr_Id
         End If
         Loop
-            Child_Id = try Parse_Value(St, Doc, Depth + 1)
+            Child_Id = Try Parse_Value(St, Doc, Depth + 1)
             Link_Child(Doc, Arr_Id, Child_Id)
             Skip_Ws(St)
             If St.Pos > St.Len
@@ -852,7 +852,7 @@ Implements
     End If
 
     If Ch == 116
-        If St.Pos + 3 <= St.Len And St.Src[St.Pos + 1] == 114 And St.Src[St.Pos + 2] == 117 And St.Src[St.Pos + 3] == 101
+        If St.Pos + 3 <= St.Len and St.Src[St.Pos + 1] == 114 and St.Src[St.Pos + 2] == 117 and St.Src[St.Pos + 3] == 101
             St.Pos = St.Pos + 4
             Give Doc.Make_Bool(True)
         End If
@@ -860,7 +860,7 @@ Implements
     End If
 
     If Ch == 102
-        If St.Pos + 4 <= St.Len And St.Src[St.Pos + 1] == 97 And St.Src[St.Pos + 2] == 108 And St.Src[St.Pos + 3] == 115 And St.Src[St.Pos + 4] == 101
+        If St.Pos + 4 <= St.Len and St.Src[St.Pos + 1] == 97 and St.Src[St.Pos + 2] == 108 and St.Src[St.Pos + 3] == 115 and St.Src[St.Pos + 4] == 101
             St.Pos = St.Pos + 5
             Give Doc.Make_Bool(False)
         End If
@@ -868,14 +868,14 @@ Implements
     End If
 
     If Ch == 110
-        If St.Pos + 3 <= St.Len And St.Src[St.Pos + 1] == 117 And St.Src[St.Pos + 2] == 108 And St.Src[St.Pos + 3] == 108
+        If St.Pos + 3 <= St.Len and St.Src[St.Pos + 1] == 117 and St.Src[St.Pos + 2] == 108 and St.Src[St.Pos + 3] == 108
             St.Pos = St.Pos + 4
             Give Doc.Make_Null()
         End If
         Give Json_Error.Err_Invalid_Syntax
     End If
 
-    If Ch == 45 Or (Ch >= 48 And Ch <= 57)
+    If Ch == 45 or (Ch >= 48 and Ch <= 57)
         Give Parse_Number(St, Doc)
     End If
 
@@ -893,7 +893,7 @@ Implements
     St.Src = Copy Raw
     St.Pos = 1
     St.Len = St.Src.Length
-    Doc.Root = try Parse_Value(St, Doc, 0)
+    Doc.Root = Try Parse_Value(St, Doc, 0)
     Skip_Ws(St)
     If St.Pos <= St.Len
         Give Json_Error.Err_Invalid_Syntax
@@ -909,7 +909,7 @@ Declares
     Ch : Unsigned_8
 Implements
     Out += (34 as Character)
-    Loop while I <= S.Length
+    Loop While I <= S.Length
         Ch = S[I]
         If Ch == 34
             Out += "\\\""
@@ -950,12 +950,12 @@ Implements
         Else
             U = Val as Unsigned_64
         End If
-        Loop while U > 0
+        Loop While U > 0
             Digits.Push(((U % 10) + 48) as Unsigned_8)
             U = U / 10
         End Loop
         I = Digits.Length
-        Loop while I >= 1
+        Loop While I >= 1
             Out += (Digits[I] as Character)
             I = I - 1
         End Loop
@@ -984,7 +984,7 @@ Implements
     Frac_Int = ((Frac * 1000000.0) + 0.5) as Signed_64
     If Frac_Int > 0
         Out += (46 as Character)
-        Loop while Div >= 1 And Frac_Int > 0
+        Loop While Div >= 1 and Frac_Int > 0
             D = (Frac_Int / Div) % 10
             Out += ((D + 48) as Character)
             Frac_Int = Frac_Int - (D * Div)
@@ -1007,7 +1007,7 @@ Declares
     Len   : Unsigned_64
     I     : Unsigned_64
 Implements
-    If Node_Id <= 0 Or (Node_Id as Unsigned_64) > Doc.Kinds.Length
+    If Node_Id <= 0 or (Node_Id as Unsigned_64) > Doc.Kinds.Length
         Out += "null"
     Else
         K = Doc.Kinds[Node_Id]
@@ -1028,7 +1028,7 @@ Implements
             Off = Doc.Str_Offs[Node_Id]
             Len = Doc.Str_Lens[Node_Id]
             I = 0
-            Loop while I < Len
+            Loop While I < Len
                 Tmp_S += (Doc.Strings[Off + I] as Character)
                 I = I + 1
             End Loop
@@ -1036,8 +1036,8 @@ Implements
         Else If K == 5
             Out += "["
             Cur = Doc.First_Childs[Node_Id]
-            Loop while Cur > 0
-                If Not First
+            Loop While Cur > 0
+                If not First
                     Out += ","
                 End If
                 First = False
@@ -1048,8 +1048,8 @@ Implements
         Else If K == 6
             Out += "{"
             Cur = Doc.First_Childs[Node_Id]
-            Loop while Cur > 0
-                If Not First
+            Loop While Cur > 0
+                If not First
                     Out += ","
                 End If
                 First = False
@@ -1057,7 +1057,7 @@ Implements
                 Off = Doc.Key_Offs[Cur]
                 Len = Doc.Key_Lens[Cur]
                 I = 0
-                Loop while I < Len
+                Loop While I < Len
                     Tmp_S += (Doc.Strings[Off + I] as Character)
                     I = I + 1
                 End Loop

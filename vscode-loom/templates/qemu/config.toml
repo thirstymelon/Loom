@@ -1,0 +1,14 @@
+[project]
+name = "__PROJECT_NAME__"
+version = "1.7.1"
+
+[build]
+main = "src/main.loom"
+sources = ["src/*.loom"]
+target-dir = "target"
+executable = "__PROJECT_NAME__"
+target = "aarch64-unknown-none-elf"
+baremetal = true
+
+[toolchain]
+clang = "clang"

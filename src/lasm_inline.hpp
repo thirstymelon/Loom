@@ -150,7 +150,7 @@ inline std::string resolveLayoutIntrinsics(const std::string& line, const std::u
 
 inline std::string canonicalArchName(const std::string& targetTriple, const std::string& archHint) {
     std::string a = toUpper(archHint.empty() ? targetTriple : archHint);
-    if (a.find("THUMB") != std::string::npos || a.find("RP2040") != std::string::npos || a.find("CORTEX") != std::string::npos || a == "ARM") {
+    if (a.find("THUMB") != std::string::npos || a.find("RP2040") != std::string::npos || a.find("STM32") != std::string::npos || a.find("CORTEX") != std::string::npos || a == "ARM") {
         return "THUMB";
     }
     if (a.find("X86_64") != std::string::npos || a.find("X64") != std::string::npos || a.find("AMD64") != std::string::npos) {
@@ -210,11 +210,17 @@ inline bool isRegNativeToArch(const std::string& regUpper, const std::string& ar
 
 inline std::string mapRegisterToTarget(const std::string& regUpper, const std::string& targetArch) {
     // Classify source register into: stack/link/simd/gpr32/gpr64 + index
-    if (regUpper == "SP" || regUpper == "RSP" || regUpper == "ESP") return (targetArch == "X86_64") ? "RSP" : ((targetArch == "X86_32") ? "ESP" : "SP");
+    if (regUpper == "SP" || regUpper == "RSP" || regUpper == "ESP") {
+        if (targetArch == "X86_64") return "RSP";
+        if (targetArch == "X86_32") return "ESP";
+        if (targetArch == "XTENSA") return "A1";
+        return "SP";
+    }
     if (regUpper == "LR" || regUpper == "X30" || regUpper == "R14" || regUpper == "RA") {
         if (targetArch == "ARM64") return "LR";
         if (targetArch == "THUMB") return "LR";
-        if (targetArch == "RISCV64") return "RA";
+        if (targetArch == "RISCV64" || targetArch == "RISCV32") return "RA";
+        if (targetArch == "XTENSA") return "A0";
         return ""; // x86 has no link register
     }
 
@@ -284,10 +290,14 @@ inline std::string mapRegisterToTarget(const std::string& regUpper, const std::s
         if (gprIdx <= 5) return k32[gprIdx];
         return "";
     }
-    if (targetArch == "RISCV64") {
+    if (targetArch == "RISCV64" || targetArch == "RISCV32") {
         if (gprIdx <= 7) return "A" + std::to_string(gprIdx);
         if (gprIdx <= 14) return "T" + std::to_string(gprIdx - 8);
         if (gprIdx >= 19 && gprIdx <= 28) return "S" + std::to_string(gprIdx - 19);
+        return "";
+    }
+    if (targetArch == "XTENSA") {
+        if (gprIdx <= 15) return "A" + std::to_string(gprIdx);
         return "";
     }
     return "";
@@ -295,7 +305,10 @@ inline std::string mapRegisterToTarget(const std::string& regUpper, const std::s
 
 inline std::vector<std::string> abiArgRegsForArch(const std::string& targetTriple, const std::string& archHint) {
     std::string a = toUpper(archHint.empty() ? targetTriple : archHint);
-    if (a.find("THUMB") != std::string::npos || a.find("RP2040") != std::string::npos || a.find("CORTEX") != std::string::npos || a == "ARM") {
+    if (a.find("XTENSA") != std::string::npos || a.find("ESP32") != std::string::npos) {
+        return {"A2", "A3", "A4", "A5", "A6", "A7"};
+    }
+    if (a.find("THUMB") != std::string::npos || a.find("RP2040") != std::string::npos || a.find("STM32") != std::string::npos || a.find("CORTEX") != std::string::npos || a == "ARM") {
         return {"R0", "R1", "R2", "R3"};
     }
     if (a.find("X86_64") != std::string::npos || a.find("X64") != std::string::npos || a.find("AMD64") != std::string::npos) {
@@ -309,7 +322,10 @@ inline std::vector<std::string> abiArgRegsForArch(const std::string& targetTripl
 
 inline std::vector<std::string> scratchRegsForArch(const std::string& targetTriple, const std::string& archHint) {
     std::string a = toUpper(archHint.empty() ? targetTriple : archHint);
-    if (a.find("THUMB") != std::string::npos || a.find("RP2040") != std::string::npos || a.find("CORTEX") != std::string::npos || a == "ARM") {
+    if (a.find("XTENSA") != std::string::npos || a.find("ESP32") != std::string::npos) {
+        return {"A8", "A9", "A10", "A11", "A12", "A13", "A14", "A15"};
+    }
+    if (a.find("THUMB") != std::string::npos || a.find("RP2040") != std::string::npos || a.find("STM32") != std::string::npos || a.find("CORTEX") != std::string::npos || a == "ARM") {
         return {"R12", "R4", "R5", "R6", "R7"};
     }
     if (a.find("X86_64") != std::string::npos || a.find("X64") != std::string::npos || a.find("AMD64") != std::string::npos) {
@@ -324,6 +340,7 @@ inline std::vector<std::string> scratchRegsForArch(const std::string& targetTrip
 inline std::string mapLoomTypeToLasm(const std::string& ty) {
     std::string t = trim(ty);
     if (t.rfind("Pointer", 0) == 0) return "Pointer";
+    if (t == "String") return "Pointer";
     if (t == "Boolean") return "Unsigned_8";
     return t;
 }
@@ -337,6 +354,81 @@ inline bool fileHasInlineLasm(const fs::path& p) {
         if (t.rfind("LASM Block ", 0) == 0 || t.rfind("Bitfield ", 0) == 0) return true;
     }
     return false;
+}
+
+struct ImportedLoomBlock {
+    std::string name;
+    std::vector<std::string> parameters;
+    std::string result;
+};
+
+inline std::unordered_map<std::string, std::vector<ImportedLoomBlock>> collectLoomBlocksByModule(
+    const std::vector<fs::path>& loomFiles) {
+    std::unordered_map<std::string, std::vector<ImportedLoomBlock>> modules;
+    for (const auto& file : loomFiles) {
+        std::ifstream in(file);
+        if (!in.is_open()) continue;
+        std::string moduleName;
+        ImportedLoomBlock block;
+        std::string section;
+        std::string line;
+        bool inBlock = false;
+        while (std::getline(in, line)) {
+            const std::string text = stripComment(line);
+            if (text.empty()) continue;
+            if (!inBlock) {
+                if (text.rfind("Module ", 0) == 0) {
+                    std::istringstream header(text.substr(7));
+                    header >> moduleName;
+                    continue;
+                }
+                if (text.rfind("Block ", 0) != 0 || text.rfind("Block Global", 0) == 0) continue;
+                std::istringstream header(text.substr(6));
+                header >> block.name;
+                if (block.name.empty()) continue;
+                block.parameters.clear();
+                block.result.clear();
+                section.clear();
+                inBlock = true;
+                continue;
+            }
+
+            if (text == "End" || text == ("End " + block.name)) {
+                modules[moduleName].push_back(block);
+                inBlock = false;
+                section.clear();
+                continue;
+            }
+            if (text == "Takes") {
+                section = "takes";
+                continue;
+            }
+            if (text == "Produces") {
+                section = "produces";
+                continue;
+            }
+            if (text == "Implements" || text == "Declares" || text.rfind("Use ", 0) == 0) {
+                section.clear();
+                continue;
+            }
+            if (section == "takes") {
+                const size_t colon = text.find(':');
+                if (colon != std::string::npos) {
+                    std::string type = trim(text.substr(colon + 1));
+                    const size_t initializer = type.find('=');
+                    if (initializer != std::string::npos) type = trim(type.substr(0, initializer));
+                    block.parameters.push_back(mapLoomTypeToLasm(type));
+                }
+            } else if (section == "produces") {
+                const std::string produced = text.rfind("Produces ", 0) == 0 ? trim(text.substr(9)) : text;
+                block.result = mapLoomTypeToLasm(produced);
+                section.clear();
+            } else if (text.rfind("Produces ", 0) == 0) {
+                block.result = mapLoomTypeToLasm(trim(text.substr(9)));
+            }
+        }
+    }
+    return modules;
 }
 
 inline void preprocessLoomSources(
@@ -353,10 +445,10 @@ inline void preprocessLoomSources(
         outLoomSources = loomSources;
         return;
     }
-
     std::error_code ec;
     fs::create_directories(workDir, ec);
     auto records = collectRecordLayouts(loomSources);
+    auto blocksByModule = collectLoomBlocksByModule(loomSources);
 
     for (size_t idx = 0; idx < loomSources.size(); ++idx) {
         const auto& src = loomSources[idx];
@@ -372,7 +464,36 @@ inline void preprocessLoomSources(
 
         std::ostringstream shadowLoom;
         std::ostringstream emittedLasm;
+        emittedLasm << "LASM Module " << src.stem().string() << "_inline_" << idx << "\n\n";
         bool hasAnyLasm = false;
+        std::unordered_set<std::string> importedModules;
+        for (const auto& sourceLine : lines) {
+            const std::string text = stripComment(sourceLine);
+            if (text.rfind("Import ", 0) != 0) continue;
+            std::istringstream import(text.substr(7));
+            std::string moduleName;
+            import >> moduleName;
+            if (!moduleName.empty()) importedModules.insert(moduleName);
+        }
+        for (const auto& moduleName : importedModules) {
+            const auto module = blocksByModule.find(moduleName);
+            if (module == blocksByModule.end()) continue;
+            for (const auto& block : module->second) {
+                emittedLasm << "Extern " << block.name << "(";
+                for (size_t p = 0; p < block.parameters.size(); ++p) {
+                    if (p) emittedLasm << ", ";
+                    emittedLasm << block.parameters[p];
+                }
+                emittedLasm << ")";
+                if (!block.result.empty()) {
+                    std::string resTy = block.result;
+                    size_t orPos = resTy.find(" or ");
+                    if (orPos != std::string::npos) resTy = trim(resTy.substr(0, orPos));
+                    emittedLasm << " Produces " << mapLoomTypeToLasm(resTy);
+                }
+                emittedLasm << "\n";
+            }
+        }
 
         for (size_t i = 0; i < lines.size(); ++i) {
             std::string t = stripComment(lines[i]);
@@ -524,8 +645,12 @@ inline void preprocessLoomSources(
                 std::string resolvedArch = canonicalArchName(targetTriple, archHint);
                 emittedLasm << "Block " << blockName;
                 if (archHint.empty() && !targetTriple.empty()) {
-                    if (resolvedArch == "THUMB") emittedLasm << " Architecture Thumb";
-                    else if (resolvedArch == "X86_64") emittedLasm << " Architecture x86_64";
+                    std::string tUpper = toUpper(targetTriple);
+                    if (tUpper.find("THUMBV7EM") != std::string::npos || tUpper.find("STM32") != std::string::npos) {
+                        emittedLasm << " Architecture STM32F411";
+                    } else if (resolvedArch == "THUMB") {
+                        emittedLasm << " Architecture RP2040";
+                    } else if (resolvedArch == "X86_64") emittedLasm << " Architecture x86_64";
                     else if (resolvedArch == "X86_32") emittedLasm << " Architecture x86_32";
                     else if (resolvedArch == "RISCV64") emittedLasm << " Architecture RISCV64";
                     else emittedLasm << " Architecture ARM64";

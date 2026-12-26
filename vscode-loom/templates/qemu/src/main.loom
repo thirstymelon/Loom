@@ -1,0 +1,15 @@
+Module Main
+
+Extern Block Uart_Print
+Takes
+    Msg : String
+End Uart_Print
+
+Block Main
+Declares
+    Message : String = "Loom-OS ARM64 Booted!\n"
+Implements
+    Uart_Print(Message)
+    Loop
+    End Loop
+End Main

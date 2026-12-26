@@ -63,7 +63,10 @@ enum class TargetArch {
     AArch64,
     X86_64,
     Arm,
-    RiscV64
+    RiscV32,
+    RiscV64,
+    Xtensa,
+    Avr
 };
 
 enum class TargetOS {
@@ -113,6 +116,12 @@ inline std::string detectToolchainKind(const char* argv0 = nullptr) {
 #ifdef LOOM_TOOLCHAIN_RP2040_ONLY
     return "rp2040";
 #endif
+#ifdef LOOM_TOOLCHAIN_STM32_ONLY
+    return "stm32f411";
+#endif
+#ifdef LOOM_TOOLCHAIN_ESP32_ONLY
+    return "esp32";
+#endif
     if (const char* env = std::getenv("LOOM_TOOLCHAIN_KIND")) {
         if (*env) return env;
     }
@@ -127,8 +136,14 @@ inline std::string detectToolchainKind(const char* argv0 = nullptr) {
                 while (std::getline(f, line)) {
                     if (line.find("kind") != std::string::npos && line.find("native") != std::string::npos) return "native";
                     if (line.find("kind") != std::string::npos && (line.find("embedded") != std::string::npos || line.find("rp2040") != std::string::npos)) return "rp2040";
+                    if (line.find("kind") != std::string::npos && line.find("stm32") != std::string::npos) return "stm32f411";
+                    if (line.find("kind") != std::string::npos && line.find("esp32") != std::string::npos) return "esp32";
+                    if (line.find("kind") != std::string::npos && (line.find("uno") != std::string::npos || line.find("avr") != std::string::npos)) return "uno";
                     if (line.find("name") != std::string::npos && line.find("native") != std::string::npos) return "native";
                     if (line.find("name") != std::string::npos && line.find("rp2040") != std::string::npos) return "rp2040";
+                    if (line.find("name") != std::string::npos && line.find("stm32") != std::string::npos) return "stm32f411";
+                    if (line.find("name") != std::string::npos && line.find("esp32") != std::string::npos) return "esp32";
+                    if (line.find("name") != std::string::npos && (line.find("uno") != std::string::npos || line.find("avr") != std::string::npos)) return "uno";
                 }
             }
         }
@@ -184,7 +199,10 @@ struct TargetConfig {
         if (t.isAArch64() || t.getArch() == llvm::Triple::aarch64) cfg.arch = TargetArch::AArch64;
         else if (t.isX86()) cfg.arch = (t.getArch() == llvm::Triple::x86_64) ? TargetArch::X86_64 : TargetArch::Unknown;
         else if (t.isARM() || t.isThumb()) cfg.arch = TargetArch::Arm;
+        else if (t.isRISCV32()) cfg.arch = TargetArch::RiscV32;
         else if (t.isRISCV64()) cfg.arch = TargetArch::RiscV64;
+        else if (t.isAVR() || t.getArch() == llvm::Triple::avr) cfg.arch = TargetArch::Avr;
+        else if (t.getArchName().starts_with("xtensa")) cfg.arch = TargetArch::Xtensa;
         else cfg.arch = TargetArch::Unknown;
 
         if (t.isMacOSX() || t.isOSDarwin()) {
@@ -203,17 +221,54 @@ struct TargetConfig {
 
         const std::string tcKind = detectToolchainKind();
         const std::string targetName = lower(customTriple);
-        const bool rp2040Target = t.isThumb() || targetName.find("thumb") != std::string::npos ||
-                                  targetName.find("none-eabi") != std::string::npos || customCpu == "cortex-m0plus";
+        const bool stm32Target = (t.isThumb() && (targetName.find("thumbv7em") != std::string::npos ||
+                                                  targetName.find("eabihf") != std::string::npos ||
+                                                  targetName.find("stm32") != std::string::npos)) ||
+                                 customCpu == "cortex-m4" ||
+                                 (tcKind == "stm32f411" && t.isThumb());
+        const bool rp2040Target = !stm32Target && (t.isThumb() || targetName.find("thumb") != std::string::npos ||
+                                  targetName.find("none-eabi") != std::string::npos || customCpu == "cortex-m0plus");
+        const bool esp32Target = t.getArchName().starts_with("xtensa") ||
+                                 targetName.find("xtensa") != std::string::npos ||
+                                 targetName.find("esp32") != std::string::npos ||
+                                 customCpu == "esp32" ||
+                                 (t.isRISCV32() && (targetName.find("esp") != std::string::npos || targetName.find("none-elf") != std::string::npos));
+        const bool unoTarget = t.isAVR() || targetName.find("avr") != std::string::npos || customCpu == "atmega328p";
         const bool nativeAArch64Baremetal = baremetal && t.isAArch64() && t.isOSBinFormatELF() &&
                                             (targetName.find("none-elf") != std::string::npos ||
                                              targetName.find("unknown-elf") != std::string::npos);
+        const bool nativeX86_64Baremetal = baremetal && t.getArch() == llvm::Triple::x86_64 && t.isOSBinFormatELF() &&
+                                           (targetName.find("none-elf") != std::string::npos ||
+                                            targetName.find("unknown-elf") != std::string::npos);
+        const bool nativeRiscV64Baremetal = baremetal && t.isRISCV64() && t.isOSBinFormatELF() &&
+                                            (targetName.find("none-elf") != std::string::npos ||
+                                             targetName.find("unknown-elf") != std::string::npos ||
+                                             targetName.find("elf") != std::string::npos);
         if (tcKind == "native") {
+            if (stm32Target) {
+                throw Error("target '" + (customTriple.empty() ? "thumbv7em-none-eabihf" : customTriple) +
+                            "' is not supported by the Loom native desktop toolchain.\n"
+                            "  Please install and switch to the 'stm32f411' embedded toolchain:\n"
+                            "    loom use stm32f411");
+            }
             if (rp2040Target) {
                 throw Error("target '" + (customTriple.empty() ? "thumbv6m-none-eabi" : customTriple) +
                             "' is not supported by the Loom native desktop toolchain.\n"
                             "  Please install and switch to the 'rp2040' embedded toolchain:\n"
                             "    loom use rp2040");
+            }
+            if (esp32Target) {
+                throw Error("target '" + (customTriple.empty() ? "xtensa-esp32-elf" : customTriple) +
+                            "' is not supported by the Loom native desktop toolchain.\n"
+                            "  Please install and switch to the 'esp32' embedded toolchain:\n"
+                            "    loom use esp32");
+            }
+        } else if (tcKind == "stm32f411") {
+            if (!stm32Target) {
+                throw Error("target '" + cfg.triple +
+                            "' is not supported by the Loom 'stm32f411' embedded toolchain.\n"
+                            "  Please install and switch to the 'native' desktop toolchain:\n"
+                            "    loom use native");
             }
         } else if (tcKind == "rp2040") {
             if (!rp2040Target) {
@@ -222,14 +277,30 @@ struct TargetConfig {
                             "  Please install and switch to the 'native' desktop toolchain:\n"
                             "    loom use native");
             }
+        } else if (tcKind == "esp32") {
+            if (!esp32Target) {
+                throw Error("target '" + cfg.triple +
+                            "' is not supported by the Loom 'esp32' embedded toolchain.\n"
+                            "  Please install and switch to the 'native' desktop toolchain:\n"
+                            "    loom use native");
+            }
         }
-        if (baremetal && !rp2040Target && !nativeAArch64Baremetal) {
-            throw Error("native Loom bare-metal mode currently supports AArch64 ELF targets such as 'aarch64-none-elf'; RP2040 targets remain on the RP2040 toolchain");
+        if (baremetal && !stm32Target && !rp2040Target && !esp32Target && !unoTarget && !nativeAArch64Baremetal && !nativeX86_64Baremetal && !nativeRiscV64Baremetal) {
+            throw Error("native Loom bare-metal mode currently supports AArch64, X86_64, RISCV64, and AVR targets");
         }
 
         if (!customCpu.empty()) {
             cfg.cpu = customCpu;
+            cfg.features = (customCpu == "cortex-m4") ? "+vfp4d16sp" : "";
+        } else if (unoTarget) {
+            cfg.cpu = "atmega328p";
             cfg.features = "";
+        } else if (esp32Target) {
+            cfg.cpu = t.isRISCV32() ? "generic-rv32" : "esp32";
+            cfg.features = "";
+        } else if (stm32Target) {
+            cfg.cpu = "cortex-m4";
+            cfg.features = "+vfp4d16sp";
         } else if (baremetal && (t.isARM() || t.isThumb())) {
             cfg.cpu = "cortex-m0plus";
             cfg.features = "";
@@ -252,7 +323,7 @@ struct TargetConfig {
             cfg.features = t.isAArch64() ? "+neon,+fp-armv8,+dotprod" : "";
         }
 
-        cfg.pointerWidth = t.isArch64Bit() ? 64 : 32;
+        cfg.pointerWidth = t.isAVR() ? 16 : (t.isArch64Bit() ? 64 : 32);
         cfg.isLittleEndian = t.isLittleEndian();
 
         if (baremetal) {
@@ -276,7 +347,11 @@ struct TargetConfig {
         options.UniqueSectionNames = true;
         if (targetTriple.isThumb() || targetTriple.isARM()) {
             options.EABIVersion = llvm::EABI::EABI5;
-            options.FloatABIType = llvm::FloatABI::Soft;
+            if (targetTriple.getEnvironment() == llvm::Triple::EABIHF || cpu == "cortex-m4") {
+                options.FloatABIType = llvm::FloatABI::Hard;
+            } else {
+                options.FloatABIType = llvm::FloatABI::Soft;
+            }
         }
         if (isAggressive) {
             options.AllowFPOpFusion = llvm::FPOpFusion::Fast;
@@ -291,7 +366,9 @@ struct TargetConfig {
             case TargetArch::AArch64: return "AArch64 (ARM64)";
             case TargetArch::X86_64: return "x86-64";
             case TargetArch::Arm: return "ARM32";
+            case TargetArch::RiscV32: return "RISC-V 32";
             case TargetArch::RiscV64: return "RISC-V 64";
+            case TargetArch::Xtensa: return "Xtensa LX6/LX7";
             default: return "Generic";
         }
     }

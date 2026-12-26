@@ -165,7 +165,7 @@
   "Loop While": {
     "prefix": "loopwhile",
     "body": [
-      "Loop while ${1:condition}",
+      "Loop While ${1:condition}",
       "    $0",
       "End Loop"
     ],
@@ -193,21 +193,21 @@
   "Use module": {
     "prefix": "use",
     "body": [
-      "use ${1:ModuleName}"
+      "Use ${1:ModuleName}"
     ],
     "description": "Unqualified module import directive"
   },
   "Type Cast As": {
     "prefix": "as",
     "body": [
-      "${1:Expression} as ${2:Type}"
+      "${1:Expression} As ${2:Type}"
     ],
     "description": "Explicit type cast"
   },
   "Try Expression": {
     "prefix": "try",
     "body": [
-      "try ${1:Expression}"
+      "Try ${1:Expression}"
     ],
     "description": "Propagate error from fallible expression with Ensure cleanup unwinding"
   },
@@ -331,7 +331,7 @@
   "For-in collection loop": {
     "prefix": "forin",
     "body": [
-      "Loop ${1:Item} in ${2:Collection}",
+      "Loop ${1:Item} In ${2:Collection}",
       "    $0",
       "End Loop"
     ],
@@ -340,7 +340,7 @@
   "For-in range loop": {
     "prefix": "forrange",
     "body": [
-      "Loop ${1:I} in ${2:1} .. ${3:10}",
+      "Loop ${1:I} In ${2:1} .. ${3:10}",
       "    $0",
       "End Loop"
     ],
@@ -369,7 +369,7 @@
   "Match case with guard": {
     "prefix": "whenguard",
     "body": [
-      "When ${1:Pattern} where ${2:Condition}:",
+      "When ${1:Pattern} Where ${2:Condition}:",
       "    $0"
     ],
     "description": "Pattern match case with a condition guard"
@@ -377,7 +377,7 @@
   "Match default case": {
     "prefix": "default",
     "body": [
-      "default:",
+      "Default:",
       "    $0"
     ],
     "description": "Default catch-all branch for Match statement"
@@ -425,7 +425,7 @@
     "prefix": "rp2040_pwm",
     "body": [
       "${1:Pwm_Out} : Pwm.Output",
-      "try ${1:Pwm_Out}.Init(Gpio.Pin_${2:16})",
+      "Try ${1:Pwm_Out}.Init(Gpio.Pin_${2:16})",
       "${1:Pwm_Out}.Set_Frequency(${3:1000})",
       "${1:Pwm_Out}.Set_Duty(${4:50})"
     ],
@@ -435,7 +435,7 @@
     "prefix": "rp2040_adc",
     "body": [
       "${1:Adc_In} : Adc.Input",
-      "try ${1:Adc_In}.Init(Gpio.Pin_${2:26})",
+      "Try ${1:Adc_In}.Init(Gpio.Pin_${2:26})",
       "${3:Mv} = ${1:Adc_In}.Read_MV()"
     ],
     "description": "RP2040 ADC analog input channel"
@@ -444,7 +444,7 @@
     "prefix": "rp2040_i2c",
     "body": [
       "${1:I2c_Bus} : I2c.Bus",
-      "try ${1:I2c_Bus}.Init(Gpio.Pin_${2:4}, Gpio.Pin_${3:5}, ${4:400000})",
+      "Try ${1:I2c_Bus}.Init(Gpio.Pin_${2:4}, Gpio.Pin_${3:5}, ${4:400000})",
       "If ${1:I2c_Bus}.Probe(${5:0x3C})",
       "    $0",
       "End If"
@@ -455,7 +455,7 @@
     "prefix": "rp2040_spi",
     "body": [
       "${1:Spi_Dev} : Spi.Device",
-      "try ${1:Spi_Dev}.Init(Gpio.Pin_${2:18}, Gpio.Pin_${3:19}, Gpio.Pin_${4:16}, ${5:1000000})",
+      "Try ${1:Spi_Dev}.Init(Gpio.Pin_${2:18}, Gpio.Pin_${3:19}, Gpio.Pin_${4:16}, ${5:1000000})",
       "${6:Rx} = ${1:Spi_Dev}.Transfer_Byte(${7:0x00})"
     ],
     "description": "RP2040 SPI master device initialization"
@@ -464,7 +464,7 @@
     "prefix": "rp2040_uart",
     "body": [
       "${1:Serial} : Uart.Port",
-      "try ${1:Serial}.Init(Gpio.Pin_${2:0}, Gpio.Pin_${3:1}, ${4:115200})",
+      "Try ${1:Serial}.Init(Gpio.Pin_${2:0}, Gpio.Pin_${3:1}, ${4:115200})",
       "${1:Serial}.Write_Line(\"${5:Hello UART}\")"
     ],
     "description": "RP2040 UART serial port initialization"
@@ -473,7 +473,7 @@
     "prefix": "rp2040_dma",
     "body": [
       "${1:Dma_Ch} : Dma.Stream",
-      "try ${1:Dma_Ch}.Init()",
+      "Try ${1:Dma_Ch}.Init()",
       "${1:Dma_Ch}.Transfer_Words(${2:Src_Addr}, ${3:Dst_Addr}, ${4:16})",
       "${1:Dma_Ch}.Wait()"
     ],
@@ -483,7 +483,7 @@
     "prefix": "rp2040_pio",
     "body": [
       "${1:Sm} : Pio.State_Machine",
-      "try ${1:Sm}.Init(${2:My_Pio}_Program(), Gpio.Pin_${3:16}, ${4:1}, ${5:1000000})",
+      "Try ${1:Sm}.Init(${2:My_Pio}_Program(), Gpio.Pin_${3:16}, ${4:1}, ${5:1000000})",
       "${1:Sm}.Enable()"
     ],
     "description": "RP2040 PIO state machine initialization"
@@ -503,10 +503,10 @@
     "prefix": "rp2040_flash",
     "body": [
       "${1:Store} : Flash.Region",
-      "_ = try ${1:Store}.Init_Default()",
-      "_ = try ${1:Store}.Erase_Sector(0)",
-      "_ = try ${1:Store}.Write(0, ${2:Buf}[1..4])",
-      "_ = try ${1:Store}.Read(0, ${2:Buf}[1..4])"
+      "_ = Try ${1:Store}.Init_Default()",
+      "_ = Try ${1:Store}.Erase_Sector(0)",
+      "_ = Try ${1:Store}.Write(0, ${2:Buf}[1..4])",
+      "_ = Try ${1:Store}.Read(0, ${2:Buf}[1..4])"
     ],
     "description": "RP2040 safe QSPI flash storage region (top 64 KB)"
   },
@@ -527,14 +527,14 @@
   "Safety-Critical Unique Range Variable": {
     "prefix": "safety_unique_range",
     "body": [
-      "${1:Percentage} : Unique ${2:Unsigned_8} range ${3:1}..${4:100} = ${5:50}"
+      "${1:Percentage} : Unique ${2:Unsigned_8} Range ${3:1}..${4:100} = ${5:50}"
     ],
     "description": "Unique range-constrained variable preventing unit/domain mixing"
   },
   "Safety-Critical Bounded Loop": {
     "prefix": "loop_bounded",
     "body": [
-      "Loop min ${1:1} max ${2:32} while ${3:Cond}",
+      "Loop Min ${1:1} Max ${2:32} While ${3:Cond}",
       "    $0",
       "End Loop"
     ],
@@ -589,7 +589,7 @@
     "body": [
       "Low_Level Block ${1:Name} Architecture ARM64 Export",
       "Registers",
-      "    ${2:X0 as Input : Unsigned_64}",
+      "    ${2:X0 As Input : Unsigned_64}",
       "Implements",
       "    ${0}",
       "    Return",
@@ -647,5 +647,82 @@
       "End ${1:Name}"
     ],
     "description": "Inline Loom-LASM assembly block inside a .loom file"
+  },
+  "Unsafe Block": {
+    "prefix": "unsafe_block",
+    "body": [
+      "Unsafe",
+      "    $0",
+      "End Unsafe"
+    ],
+    "description": "Explicitly scoped unsafe operations"
+  },
+  "ESP32 MMIO Access": {
+    "prefix": "esp32_mmio",
+    "body": [
+      "Import ESP32",
+      "",
+      "Block ${1:Read_Register} Takes",
+      "    Addr : Unsigned_32",
+      "Produces Unsigned_32",
+      "Implements",
+      "    Give ESP32.Reg_Read(Addr)",
+      "End ${1:Read_Register}",
+      "",
+      "Block ${2:Write_Register} Takes",
+      "    Addr : Unsigned_32",
+      "    Value : Unsigned_32",
+      "Implements",
+      "    ESP32.Reg_Write(Addr, Value)",
+      "End ${2:Write_Register}"
+    ],
+    "description": "ESP32 helper blocks using the Loom SDK's register read/write API"
+  },
+  "Module with Formal Verification": {
+    "prefix": "module_fv",
+    "body": [
+      "Module ${1:Main} with Formal_Verification",
+      "",
+      "$0"
+    ],
+    "description": "Module header with Loom Proof formal verification enabled"
+  },
+  "Proves Section": {
+    "prefix": "proves",
+    "body": [
+      "Proves",
+      "    Given : ${1:Condition}",
+      "    Guarantees : ${2:Condition}",
+      "$0"
+    ],
+    "description": "Formal verification contract section between Declares and Implements"
+  },
+  "Try Fallback": {
+    "prefix": "try_fallback",
+    "body": [
+      "Try { ${1:Expr} }",
+      "Fallback {",
+      "    $0",
+      "}"
+    ],
+    "description": "Error handling with try and fallback block"
+  },
+  "Ensure Block": {
+    "prefix": "ensure",
+    "body": [
+      "Ensure { ${1:Cleanup} }",
+      "$0"
+    ],
+    "description": "Scope-exit cleanup block"
+  },
+  "Loop with Keep": {
+    "prefix": "loop_keep",
+    "body": [
+      "Loop ${1:Index} In 1 .. ${2:Length}",
+      "    Keep : ${3:Invariant}",
+      "    $0",
+      "End Loop"
+    ],
+    "description": "1-based range loop with Loom Proof invariant"
   }
 }

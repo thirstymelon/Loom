@@ -16,6 +16,14 @@ stdlib = repo / "stdlib"
 passed = []
 blocked = []
 
+try:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    probe.close()
+except OSError as error:
+    print(f"SKIP networking integration: loopback sockets unavailable ({error})")
+    sys.exit(0)
+
 def compile_and_link(source_code: str, temp_dir: pathlib.Path, name: str) -> pathlib.Path:
     source = temp_dir / f"{name}.loom"
     obj = temp_dir / f"{name}.o"
@@ -46,13 +54,13 @@ Implements
     # Invalid host
     Sock = Tcp_Connect("999.999.999.999", 80)
     Print(Sock)
-    # Invalid port on listen
+    # Invalid port On listen
     Sock = Tcp_Listen("127.0.0.1", 99999)
     Print(Sock)
-    # Invalid port on UDP bind
+    # Invalid port On UDP bind
     Sock = Udp_Bind("127.0.0.1", 80000)
     Print(Sock)
-    # Invalid host on UDP connect
+    # Invalid host On UDP connect
     Sock = Udp_Connect("not_an_ip", 53)
     Print(Sock)
     # Negative timeout error
@@ -86,7 +94,7 @@ Implements
         # Check socket error (should be 0)
         Err = Socket_Get_Error(Sock)
         Print(Err)
-        # Wait_Socket on read with 10ms timeout (should time out)
+        # Wait_Socket On read With 10ms timeout (should time out)
         PollRes = NetAsync.Wait_Socket(Sock, True, False, 10)
         Print(PollRes.Events)
         If PollRes.Timed_Out
@@ -129,7 +137,7 @@ Block Main Declares
 Implements
     Server = Udp_Bind("127.0.0.1", {udp_port})
     Client = Udp_Connect("127.0.0.1", {udp_port})
-    If Server >= 0 And Client >= 0
+    If Server >= 0 and Client >= 0
         Status = Socket_Set_Timeout(Server, 2000)
         Bytes[1] = 65
         Bytes[2] = 66

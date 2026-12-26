@@ -1,0 +1,275 @@
+# Loom IEEE-754 Software Floating-Point (Pure Loom, 32-bit F32)
+Module SoftFloat
+
+Block Mul_F32_Bits Takes
+    A_Bits : Unsigned_32
+    B_Bits : Unsigned_32
+Produces Unsigned_32
+Declares
+    Sign   : Unsigned_32
+    Exp_A  : Signed_32
+    Exp_B  : Signed_32
+    Exp_R  : Signed_32
+    Mant_A : Unsigned_64
+    Mant_B : Unsigned_64
+    Prod   : Unsigned_64
+    Mant_R : Unsigned_32
+Implements
+    If (A_Bits AND 0x7FFFFFFF) == 0 or (B_Bits AND 0x7FFFFFFF) == 0
+        Give (A_Bits XOR B_Bits) AND 0x80000000
+    End If
+    Sign = (A_Bits XOR B_Bits) AND 0x80000000
+    Exp_A = ((A_Bits LSR 23) AND 0xFF) as Signed_32
+    Exp_B = ((B_Bits LSR 23) AND 0xFF) as Signed_32
+    Mant_A = ((A_Bits AND 0x7FFFFF) OR 0x800000) as Unsigned_64
+    Mant_B = ((B_Bits AND 0x7FFFFF) OR 0x800000) as Unsigned_64
+    Prod = Wrapping(Mant_A * Mant_B)
+    Exp_R = Wrapping(Exp_A + Exp_B - 127)
+    If (Prod AND (1 as Unsigned_64 LSL 47)) != 0
+        Prod = Prod LSR 24
+        Exp_R = Wrapping(Exp_R + 1)
+    Else
+        Prod = Prod LSR 23
+    End If
+    If Exp_R <= 0
+        Give Sign
+    End If
+    If Exp_R >= 255
+        Give Sign OR 0x7F800000
+    End If
+    Mant_R = (Prod AND 0x7FFFFF) as Unsigned_32
+    Give Sign OR (((Exp_R as Unsigned_32) AND 0xFF) LSL 23) OR Mant_R
+End Mul_F32_Bits
+
+Block Add_F32_Bits Takes
+    A_Bits : Unsigned_32
+    B_Bits : Unsigned_32
+Produces Unsigned_32
+Declares
+    Sign_A : Unsigned_32
+    Sign_B : Unsigned_32
+    Exp_A  : Signed_32
+    Exp_B  : Signed_32
+    Mant_A : Unsigned_32
+    Mant_B : Unsigned_32
+    Diff   : Signed_32
+    Res_M  : Unsigned_32
+    Res_E  : Signed_32
+    Res_S  : Unsigned_32
+Implements
+    If (A_Bits AND 0x7FFFFFFF) == 0
+        Give B_Bits
+    End If
+    If (B_Bits AND 0x7FFFFFFF) == 0
+        Give A_Bits
+    End If
+    Sign_A = A_Bits AND 0x80000000
+    Sign_B = B_Bits AND 0x80000000
+    Exp_A = ((A_Bits LSR 23) AND 0xFF) as Signed_32
+    Exp_B = ((B_Bits LSR 23) AND 0xFF) as Signed_32
+    Mant_A = ((A_Bits AND 0x7FFFFF) OR 0x800000) LSL 3
+    Mant_B = ((B_Bits AND 0x7FFFFF) OR 0x800000) LSL 3
+
+    If Exp_A < Exp_B
+        Diff = Wrapping(Exp_B - Exp_A)
+        If Diff > 27
+            Give B_Bits
+        End If
+        Mant_A = Mant_A LSR (Diff as Unsigned_32)
+        Res_E = Exp_B
+    Else
+        Diff = Wrapping(Exp_A - Exp_B)
+        If Diff > 27
+            Give A_Bits
+        End If
+        Mant_B = Mant_B LSR (Diff as Unsigned_32)
+        Res_E = Exp_A
+    End If
+
+    If Sign_A == Sign_B
+        Res_S = Sign_A
+        Res_M = Wrapping(Mant_A + Mant_B)
+        If (Res_M AND 0x08000000) != 0
+            Res_M = Res_M LSR 1
+            Res_E = Wrapping(Res_E + 1)
+        End If
+    Else
+        If Mant_A >= Mant_B
+            Res_S = Sign_A
+            Res_M = Wrapping(Mant_A - Mant_B)
+        Else
+            Res_S = Sign_B
+            Res_M = Wrapping(Mant_B - Mant_A)
+        End If
+        If Res_M == 0
+            Give 0
+        End If
+        Loop While ((Res_M AND 0x04000000) == 0 and Res_E > 0)
+            Res_M = Res_M LSL 1
+            Res_E = Wrapping(Res_E - 1)
+        End Loop
+    End If
+
+    If Res_E <= 0
+        Give Res_S
+    End If
+    If Res_E >= 255
+        Give Res_S OR 0x7F800000
+    End If
+    Give Res_S OR (((Res_E as Unsigned_32) AND 0xFF) LSL 23) OR ((Res_M LSR 3) AND 0x7FFFFF)
+End Add_F32_Bits
+
+Block Sub_F32_Bits Takes
+    A_Bits : Unsigned_32
+    B_Bits : Unsigned_32
+Produces Unsigned_32
+Implements
+    Give Add_F32_Bits(A_Bits, B_Bits XOR 0x80000000)
+End Sub_F32_Bits
+
+Block Div_F32_Bits Takes
+    A_Bits : Unsigned_32
+    B_Bits : Unsigned_32
+Produces Unsigned_32
+Declares
+    Sign_A : Unsigned_32
+    Sign_B : Unsigned_32
+    Sign_R : Unsigned_32
+    Exp_A  : Signed_16
+    Exp_B  : Signed_16
+    Exp_R  : Signed_16
+    Mant_A : Unsigned_64
+    Mant_B : Unsigned_64
+    Q      : Unsigned_64
+Implements
+    Sign_A = A_Bits AND 0x80000000
+    Sign_B = B_Bits AND 0x80000000
+    Sign_R = Sign_A XOR Sign_B
+    Exp_A = ((A_Bits LSR 23) AND 0xFF) as Signed_16
+    Exp_B = ((B_Bits LSR 23) AND 0xFF) as Signed_16
+    If (Exp_A == 0) and ((A_Bits AND 0x7FFFFF) == 0)
+        Give Sign_R
+    End If
+    If (Exp_B == 0) and ((B_Bits AND 0x7FFFFF) == 0)
+        Give Sign_R OR 0x7F800000
+    End If
+    Mant_A = ((A_Bits AND 0x7FFFFF) OR 0x800000) as Unsigned_64
+    Mant_B = ((B_Bits AND 0x7FFFFF) OR 0x800000) as Unsigned_64
+    Exp_R = Exp_A - Exp_B + 127
+    Q = (Mant_A LSL 23) / Mant_B
+    If (Q AND 0x800000) == 0
+        Q = Q LSL 1
+        Exp_R = Exp_R - 1
+    End If
+    If Exp_R <= 0
+        Give Sign_R
+    End If
+    If Exp_R >= 255
+        Give Sign_R OR 0x7F800000
+    End If
+    Give Sign_R OR (((Exp_R as Unsigned_32) AND 0xFF) LSL 23) OR ((Q as Unsigned_32) AND 0x7FFFFF)
+End Div_F32_Bits
+
+Block I32_To_F32_Bits Takes
+    V : Signed_32
+Produces Unsigned_32
+Declares
+    Sign : Unsigned_32 = 0
+    AbsV : Unsigned_32
+    Exp  : Signed_16 = 158
+Implements
+    If V == 0
+        Give 0
+    End If
+    If V < 0
+        Sign = 0x80000000
+        AbsV = (Wrapping(-V)) as Unsigned_32
+    Else
+        AbsV = V as Unsigned_32
+    End If
+    Loop While (AbsV AND 0x80000000) == 0
+        AbsV = AbsV LSL 1
+        Exp = Exp - 1
+    End Loop
+    Give Sign OR (((Exp as Unsigned_32) AND 0xFF) LSL 23) OR ((AbsV LSR 8) AND 0x7FFFFF)
+End I32_To_F32_Bits
+
+Block F32_To_I32 Takes
+    A_Bits : Unsigned_32
+Produces Signed_32
+Declares
+    Neg  : Boolean = False
+    Exp  : Signed_16
+    Mant : Unsigned_32
+    Shift : Signed_16
+    Res  : Signed_32
+Implements
+    Exp = ((A_Bits LSR 23) AND 0xFF) as Signed_16
+    If Exp < 127
+        Give 0
+    End If
+    If Exp >= 158
+        If (A_Bits AND 0x80000000) != 0
+            Give -2147483647 - 1
+        End If
+        Give 2147483647
+    End If
+    Neg = (A_Bits AND 0x80000000) != 0
+    Mant = (A_Bits AND 0x7FFFFF) OR 0x800000
+    Shift = Exp - 150
+    If Shift >= 0
+        Mant = Mant LSL (Shift as Unsigned_8)
+    Else
+        Mant = Mant LSR ((-Shift) as Unsigned_8)
+    End If
+    Res = Mant as Signed_32
+    If Neg
+        Give -Res
+    End If
+    Give Res
+End F32_To_I32
+
+Block Cmp_F32_Bits Takes
+    A_Bits : Unsigned_32
+    B_Bits : Unsigned_32
+Produces Signed_8
+Declares
+    Exp_A : Unsigned_32
+    Exp_B : Unsigned_32
+    Neg_A : Boolean
+    Neg_B : Boolean
+    Mag_A : Unsigned_32
+    Mag_B : Unsigned_32
+Implements
+    Exp_A = (A_Bits LSR 23) AND 0xFF
+    Exp_B = (B_Bits LSR 23) AND 0xFF
+    If ((Exp_A == 255) and ((A_Bits AND 0x7FFFFF) != 0)) or ((Exp_B == 255) and ((B_Bits AND 0x7FFFFF) != 0))
+        Give 1
+    End If
+    Mag_A = A_Bits AND 0x7FFFFFFF
+    Mag_B = B_Bits AND 0x7FFFFFFF
+    If (Mag_A == 0) and (Mag_B == 0)
+        Give 0
+    End If
+    If A_Bits == B_Bits
+        Give 0
+    End If
+    Neg_A = (A_Bits AND 0x80000000) != 0
+    Neg_B = (B_Bits AND 0x80000000) != 0
+    If Neg_A != Neg_B
+        If Neg_A
+            Give -1
+        End If
+        Give 1
+    End If
+    If Neg_A
+        If Mag_A > Mag_B
+            Give -1
+        End If
+        Give 1
+    End If
+    If Mag_A < Mag_B
+        Give -1
+    End If
+    Give 1
+End Cmp_F32_Bits

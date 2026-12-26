@@ -1,0 +1,21 @@
+Module Uart
+
+LASM Block Uart_Print Export
+Takes
+    Msg : Unsigned_64
+Declares
+    Ptr  : Unsigned_64
+    Uart : Unsigned_64
+    Ch   : Unsigned_32
+Implements
+    Ptr = Msg
+    Uart = 0x09000000
+    Ch = 1
+    Loop Ch != 0
+        Ch = Load[Ptr] & 0xFF
+        If Ch != 0
+            Store_Volatile[Uart] = Ch
+        End If
+        Ptr += 1
+    End Loop
+End Uart_Print

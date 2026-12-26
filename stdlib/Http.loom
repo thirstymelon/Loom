@@ -56,15 +56,15 @@ Implements
     Result.Is_Https = False
     # Check scheme
     If Len >= 8
-        If (Url[1] as Unsigned_32) == 104 And (Url[2] as Unsigned_32) == 116 And (Url[3] as Unsigned_32) == 116 And (Url[4] as Unsigned_32) == 112 And (Url[5] as Unsigned_32) == 115 And (Url[6] as Unsigned_32) == 58 And (Url[7] as Unsigned_32) == 47 And (Url[8] as Unsigned_32) == 47
+        If (Url[1] as Unsigned_32) == 104 and (Url[2] as Unsigned_32) == 116 and (Url[3] as Unsigned_32) == 116 and (Url[4] as Unsigned_32) == 112 and (Url[5] as Unsigned_32) == 115 and (Url[6] as Unsigned_32) == 58 and (Url[7] as Unsigned_32) == 47 and (Url[8] as Unsigned_32) == 47
             Result.Scheme += "https"
             Result.Is_Https = True
             Result.Port = 443
             Pos = 9
         End If
     End If
-    If Result.Scheme.Length == 0 And Len >= 7
-        If (Url[1] as Unsigned_32) == 104 And (Url[2] as Unsigned_32) == 116 And (Url[3] as Unsigned_32) == 116 And (Url[4] as Unsigned_32) == 112 And (Url[5] as Unsigned_32) == 58 And (Url[6] as Unsigned_32) == 47 And (Url[7] as Unsigned_32) == 47
+    If Result.Scheme.Length == 0 and Len >= 7
+        If (Url[1] as Unsigned_32) == 104 and (Url[2] as Unsigned_32) == 116 and (Url[3] as Unsigned_32) == 116 and (Url[4] as Unsigned_32) == 112 and (Url[5] as Unsigned_32) == 58 and (Url[6] as Unsigned_32) == 47 and (Url[7] as Unsigned_32) == 47
             Result.Scheme += "http"
             Result.Is_Https = False
             Result.Port = 80
@@ -80,7 +80,7 @@ Implements
 
     Host_Start = Pos
     I = Host_Start
-    Loop while (I <= Len)
+    Loop While (I <= Len)
         C = Url[I] as Unsigned_32
         If C == 47 # '/'
             Slash_Pos = I
@@ -98,18 +98,18 @@ Implements
         Host_End = Len
     End If
 
-    If Colon_Pos > 0 And Colon_Pos < Host_End
+    If Colon_Pos > 0 and Colon_Pos < Host_End
         # Host is from Host_Start to Colon_Pos - 1
         I = Host_Start
-        Loop while (I < Colon_Pos)
+        Loop While (I < Colon_Pos)
             Result.Host += Url[I .. I]
             I = I + 1
         End Loop
         # Parse explicit port
         I = Colon_Pos + 1
-        Loop while (I <= Host_End)
+        Loop While (I <= Host_End)
             Digit = (Url[I] as Signed_32) - 48
-            If Digit >= 0 And Digit <= 9
+            If Digit >= 0 and Digit <= 9
                 Port_Val = Port_Val * 10 + Digit
             End If
             I = I + 1
@@ -117,7 +117,7 @@ Implements
         Result.Port = Port_Val
     Else
         I = Host_Start
-        Loop while (I <= Host_End)
+        Loop While (I <= Host_End)
             Result.Host += Url[I .. I]
             I = I + 1
         End Loop
@@ -125,7 +125,7 @@ Implements
 
     If Slash_Pos > 0
         I = Slash_Pos
-        Loop while (I <= Len)
+        Loop While (I <= Len)
             Result.Path += Url[I .. I]
             I = I + 1
         End Loop
@@ -159,7 +159,7 @@ Implements
     End If
 
     # Find first space (after HTTP/1.x)
-    Loop while (I <= Len)
+    Loop While (I <= Len)
         C = Raw[I] as Unsigned_32
         If C == 32 # ' '
             If Space1 == 0
@@ -178,13 +178,13 @@ Implements
     # Parse 3-digit status
     If Space1 > 0
         I = Space1 + 1
-        Loop while (I <= Len)
+        Loop While (I <= Len)
             C = Raw[I] as Unsigned_32
-            If C == 32 Or C == 13
+            If C == 32 or C == 13
                 Exit
             End If
             Digit = (C as Signed_32) - 48
-            If Digit >= 0 And Digit <= 9
+            If Digit >= 0 and Digit <= 9
                 Status_Val = Status_Val * 10 + Digit
             End If
             I = I + 1
@@ -195,9 +195,9 @@ Implements
     # Status text
     If Space2 > 0
         I = Space2 + 1
-        Loop while (I <= Len)
+        Loop While (I <= Len)
             C = Raw[I] as Unsigned_32
-            If C == 13 Or C == 10
+            If C == 13 or C == 10
                 Line_End = I
                 Exit
             End If
@@ -208,8 +208,8 @@ Implements
 
     # Find double CRLF delimiter (\r\n\r\n = 13, 10, 13, 10)
     I = 1
-    Loop while (I + 3 <= Len)
-        If (Raw[I] as Unsigned_32) == 13 And (Raw[I + 1] as Unsigned_32) == 10 And (Raw[I + 2] as Unsigned_32) == 13 And (Raw[I + 3] as Unsigned_32) == 10
+    Loop While (I + 3 <= Len)
+        If (Raw[I] as Unsigned_32) == 13 and (Raw[I + 1] as Unsigned_32) == 10 and (Raw[I + 2] as Unsigned_32) == 13 and (Raw[I + 3] as Unsigned_32) == 10
             Head_End = I
             Exit
         End If
@@ -277,7 +277,7 @@ Implements
 
     If Parsed.Is_Https
         Tls_Conn = Tls.Connect_With_Roots(Parsed.Host, Parsed.Port, Ca_Path)
-        If Not Tls_Conn.Connected
+        If not Tls_Conn.Connected
             Res.Status = -1
             Res.Status_Text += "TLS connection failed"
             Give Res
@@ -384,31 +384,31 @@ Declares
     Hdr_End    : Unsigned_64 = 1
     I          : Unsigned_64 = 1
 Implements
-    Loop while Line_End + 1 <= Raw.Length
-        If Raw[Line_End] == 13 And Raw[Line_End + 1] == 10
+    Loop While Line_End + 1 <= Raw.Length
+        If Raw[Line_End] == 13 and Raw[Line_End + 1] == 10
             Exit
         End If
         Line_End = Line_End + 1
     End Loop
-    Loop while Sp1 < Line_End And Raw[Sp1] != 32
+    Loop While Sp1 < Line_End and Raw[Sp1] != 32
         Req.Method += (Raw[Sp1] as Character)
         Sp1 = Sp1 + 1
     End Loop
     Sp2 = Sp1 + 1
-    Loop while Sp2 < Line_End And Raw[Sp2] != 32
+    Loop While Sp2 < Line_End and Raw[Sp2] != 32
         Req.Path += (Raw[Sp2] as Character)
         Sp2 = Sp2 + 1
     End Loop
     Hdr_End = Line_End + 2
-    Loop while Hdr_End + 3 <= Raw.Length
-        If Raw[Hdr_End] == 13 And Raw[Hdr_End + 1] == 10 And Raw[Hdr_End + 2] == 13 And Raw[Hdr_End + 3] == 10
+    Loop While Hdr_End + 3 <= Raw.Length
+        If Raw[Hdr_End] == 13 and Raw[Hdr_End + 1] == 10 and Raw[Hdr_End + 2] == 13 and Raw[Hdr_End + 3] == 10
             Exit
         End If
         Req.Headers += (Raw[Hdr_End] as Character)
         Hdr_End = Hdr_End + 1
     End Loop
     I = Hdr_End + 4
-    Loop while I <= Raw.Length
+    Loop While I <= Raw.Length
         Req.Body += (Raw[I] as Character)
         I = I + 1
     End Loop
@@ -441,7 +441,7 @@ Tagged Record Server
     Fd      : Signed_32
     Is_Open : Boolean
 Drop
-    If Is_Open And Fd >= 0
+    If Is_Open and Fd >= 0
         _ = Tcp_Close(Fd)
         Is_Open = False
         Fd = -1
@@ -472,7 +472,7 @@ Declares
     Cfd : Signed_32
     S   : Net.Tcp_Stream
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Cfd = Tcp_Accept(This.Fd)
@@ -487,7 +487,7 @@ End Accept
 Block Close Takes
     Mut This : Server
 Implements
-    If This.Is_Open And This.Fd >= 0
+    If This.Is_Open and This.Fd >= 0
         _ = Tcp_Close(This.Fd)
         This.Is_Open = False
         This.Fd = -1

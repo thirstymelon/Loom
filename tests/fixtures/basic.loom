@@ -126,9 +126,9 @@ Declares
     Shifted_Id : Unsigned_32
     Masked_Chan : Unsigned_32
 Implements
-    Shifted_Id = (Device_Id & 65535) LSL 16
-    Masked_Chan = Channel & 65535
-    Give Shifted_Id | Masked_Chan
+    Shifted_Id = (Device_Id AND 65535) LSL 16
+    Masked_Chan = Channel AND 65535
+    Give Shifted_Id OR Masked_Chan
 End Pack_Header
 
 # Procedure with no return value (omits Produces)
@@ -247,7 +247,7 @@ Block Main
         Print_Line("3. Multi-branch Conditionals (Else If):")
         Print_Line(Altitude_Label)
 
-        If S32 >= 42 And Flag And Not False
+        If S32 >= 42 and Flag and not False
             Print("Condition branch: Verified (>=, And, Not)")
         Else
             Print("Condition branch: Failed")
@@ -262,7 +262,7 @@ Block Main
         Print_Line(Packed_Tag)
 
         # Bitwise NOT (~), AND (&), XOR (^)
-        Bit_Mask = (~S32 & 255) ^ 15
+        Bit_Mask = (NOT S32 AND 255) XOR 15
         Print_Line(Bit_Mask)
 
         # Shift Left (LSL), Shift Right (LSR), Modulo (Mod and %)

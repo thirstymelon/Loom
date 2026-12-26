@@ -5,6 +5,6 @@ Block Main
         Text : String = "é"
         First : Unsigned_8
     Implements
-    First = Text[1]
+    First = Text[1] as Unsigned_8
     Print(First)
 End Main

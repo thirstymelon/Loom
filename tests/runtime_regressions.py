@@ -139,7 +139,7 @@ Block Power Takes
     Exponent : Signed_64
 Produces Signed_64
 Implements
-    Give Base pow Exponent
+    Give Base Pow Exponent
 End Power
 Block Main Implements
     Print(Power(2, 63))
@@ -157,7 +157,7 @@ Block Power Takes
     Exponent : Signed_64
 Produces Signed_64
 Implements
-    Give Base pow Exponent
+    Give Base Pow Exponent
 End Power
 Block Main Implements
     Print(Power(2, -1))
@@ -362,11 +362,11 @@ Block Main Declares
     Data : Signed_32 Pointer
 Implements
     Arena = loom_arena_create(128)
-    Data = loom_arena_alloc(Arena, 16, 4) as Signed_32 Pointer
+    Data = loom_arena_alloc(Arena, 16, 4) As Signed_32 Pointer
     Data[1] = 123
     Print(Data[1])
     loom_arena_reset(Arena)
-    Data = loom_arena_alloc(Arena, 16, 4) as Signed_32 Pointer
+    Data = loom_arena_alloc(Arena, 16, 4) As Signed_32 Pointer
     Data[1] = 456
     Print(Data[1])
     loom_arena_destroy(Arena)

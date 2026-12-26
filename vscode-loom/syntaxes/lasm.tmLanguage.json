@@ -60,7 +60,7 @@
         },
         {
           "name": "keyword.control.section.lasm",
-          "match": "\\b(Preserve|Register|Registers|Implements|Extern|Constant|Data|Bss|Align)\\b"
+          "match": "\\b(LASM|Module|Preserve|Register|Registers|Implements|Extern|Produces|Constant|Data|Bss|Align|Vector_Table|Bitfield|Repeat)\\b"
         },
         {
           "name": "keyword.other.modifier.lasm",
@@ -68,7 +68,7 @@
         },
         {
           "name": "keyword.control.flow.lasm",
-          "match": "\\b(Give|Return|Call|Tail_Call|Branch|Loop|If|Else|Skip|Exit|Syscall|Svc|Eret|Sret|Mret|Iretq|Cli|Sti|Nop|Wfi|Wfe|Sev|Yield|Halt|Entry)\\b"
+          "match": "\\b(Give|Return|Call|Tail_Call|Branch|To|Compare|Loop|While|If|Else|Skip|Exit|Syscall|Svc|Eret|Sret|Mret|Iretq|Cli|Sti|Nop|Wfi|Wfe|Sev|Yield|Halt|Entry)\\b"
         },
         {
           "name": "keyword.operator.memory.lasm",
@@ -84,7 +84,7 @@
       "patterns": [
         {
           "name": "variable.language.register.64bit.arm64.lasm",
-          "match": "\\b(X(?:[0-2]?[0-9]|30)|SP|LR|XZR|RAX|RBX|RCX|RDX|RSI|RDI|RBP|RSP|R(?:[89]|1[0-5]))\\b"
+          "match": "\\b(X(?:[0-2]?[0-9]|30)|SP|LR|XZR|RAX|RBX|RCX|RDX|RSI|RDI|RBP|RSP|R(?:[89]|1[0-5])|ZERO|RA|GP|TP|FP)\\b"
         },
         {
           "name": "variable.language.register.32bit.arm64.lasm",
@@ -92,7 +92,7 @@
         },
         {
           "name": "variable.language.register.simd.lasm",
-          "match": "\\b([VQDS](?:[0-2]?[0-9]|3[01])|XMM(?:[0-9]|1[0-5]))\\b"
+          "match": "\\b([VQDS](?:[0-2]?[0-9]|3[01])|XMM(?:[0-9]|1[0-5])|YMM(?:[0-9]|1[0-5])|ZMM(?:[0-9]|1[0-5]))\\b"
         }
       ]
     },
@@ -116,7 +116,7 @@
       "patterns": [
         {
           "name": "constant.numeric.hex.lasm",
-          "match": "\\b0x[0-9a-fA-F]+\\b"
+          "match": "\\b0[xX][0-9a-fA-F]+\\b"
         },
         {
           "name": "constant.numeric.decimal.lasm",

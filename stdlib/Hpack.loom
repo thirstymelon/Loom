@@ -29,13 +29,13 @@ Declares
 Implements
     If Idx == 1
         Res += ":authority"
-    Else If Idx == 2 Or Idx == 3
+    Else If Idx == 2 or Idx == 3
         Res += ":method"
-    Else If Idx == 4 Or Idx == 5
+    Else If Idx == 4 or Idx == 5
         Res += ":path"
-    Else If Idx == 6 Or Idx == 7
+    Else If Idx == 6 or Idx == 7
         Res += ":scheme"
-    Else If Idx >= 8 And Idx <= 14
+    Else If Idx >= 8 and Idx <= 14
         Res += ":status"
     Else If Idx == 15
         Res += "accept-charset"
@@ -183,11 +183,11 @@ Declares
     V : Text
     Partial_Match : Signed_32 = 0
 Implements
-    Loop while (I <= 61)
+    Loop While (I <= 61)
         N = Static_Name(I)
         If N == Name
             V = Static_Value(I)
-            If V.Length > 0 And V == Value
+            If V.Length > 0 and V == Value
                 # Full match (name and value)
                 Give I
             End If
@@ -226,7 +226,7 @@ Declares
 Implements
     # Calculate (1 << Prefix_Bits) - 1
     I = 0
-    Loop while (I < Prefix_Bits)
+    Loop While (I < Prefix_Bits)
         Max_Prefix = Max_Prefix * 2 + 1
         I = I + 1
     End Loop
@@ -243,7 +243,7 @@ Implements
     Out += C
     Val = Val - Max_Prefix
 
-    Loop while (Val >= 128)
+    Loop While (Val >= 128)
         Rem = ((Val % 128) as Signed_32) + 128
         C = Rem as Character
         Out += C
@@ -319,20 +319,20 @@ Declares
     C : Unsigned_32
 Implements
     Len = Headers_Raw.Length
-    Loop while (I <= Len)
+    Loop While (I <= Len)
         C = Headers_Raw[I] as Unsigned_32
-        If C == 58 And I > Line_Start And Colon_Pos == 0 # ':'
+        If C == 58 and I > Line_Start and Colon_Pos == 0 # ':'
             Colon_Pos = I
         End If
         If C == 10 # '\n'
             Line_End = I - 1
-            If Line_End >= Line_Start And (Headers_Raw[Line_End] as Unsigned_32) == 13 # '\r'
+            If Line_End >= Line_Start and (Headers_Raw[Line_End] as Unsigned_32) == 13 # '\r'
                 Line_End = Line_End - 1
             End If
-            If Colon_Pos > Line_Start And Colon_Pos <= Line_End
+            If Colon_Pos > Line_Start and Colon_Pos <= Line_End
                 H_Name = Empty_Text()
                 J = Line_Start
-                Loop while (J < Colon_Pos)
+                Loop While (J < Colon_Pos)
                     H_Name += Headers_Raw[J .. J]
                     J = J + 1
                 End Loop
@@ -340,10 +340,10 @@ Implements
                 H_Val = Empty_Text()
                 J = Colon_Pos + 1
                 # Trim leading spaces
-                Loop while (J <= Line_End And (Headers_Raw[J] as Unsigned_32) == 32)
+                Loop While (J <= Line_End and (Headers_Raw[J] as Unsigned_32) == 32)
                     J = J + 1
                 End Loop
-                Loop while (J <= Line_End)
+                Loop While (J <= Line_End)
                     H_Val += Headers_Raw[J .. J]
                     J = J + 1
                 End Loop
@@ -357,20 +357,20 @@ Implements
     End Loop
 
     # Handle trailing line if present without newline
-    If Line_Start <= Len And Colon_Pos > Line_Start
+    If Line_Start <= Len and Colon_Pos > Line_Start
         Line_End = Len
         H_Name = Empty_Text()
         J = Line_Start
-        Loop while (J < Colon_Pos)
+        Loop While (J < Colon_Pos)
             H_Name += Headers_Raw[J .. J]
             J = J + 1
         End Loop
         H_Val = Empty_Text()
         J = Colon_Pos + 1
-        Loop while (J <= Line_End And (Headers_Raw[J] as Unsigned_32) == 32)
+        Loop While (J <= Line_End and (Headers_Raw[J] as Unsigned_32) == 32)
             J = J + 1
         End Loop
-        Loop while (J <= Line_End)
+        Loop While (J <= Line_End)
             H_Val += Headers_Raw[J .. J]
             J = J + 1
         End Loop
@@ -402,7 +402,7 @@ Declares
     Mult : Unsigned_64 = 1
 Implements
     I = 0
-    Loop while (I < Prefix_Bits)
+    Loop While (I < Prefix_Bits)
         Max_Prefix = Max_Prefix * 2 + 1
         I = I + 1
     End Loop
@@ -417,7 +417,7 @@ Implements
         Give Res
     End If
 
-    Loop while (Cur_Pos <= Data.Length)
+    Loop While (Cur_Pos <= Data.Length)
         B = Data[Cur_Pos] as Unsigned_32
         Cur_Pos = Cur_Pos + 1
         Val = Val + ((B % 128) as Unsigned_64) * Mult
@@ -454,7 +454,7 @@ Implements
     Str_Len = Di.Value
     Cur_Pos = Di.Next_Pos
     End_Pos = Cur_Pos + Str_Len - 1
-    If End_Pos <= Data.Length And Str_Len > 0
+    If End_Pos <= Data.Length and Str_Len > 0
         Res.Str += Data[Cur_Pos .. End_Pos]
     End If
     Res.Next_Pos = Cur_Pos + Str_Len
@@ -477,7 +477,7 @@ Declares
     H_Val : Text
 Implements
     Len = Data.Length
-    Loop while (Pos <= Len)
+    Loop While (Pos <= Len)
         B = Data[Pos] as Unsigned_32
         If (B / 128) == 1
             # 1xxxxxxx: Indexed Header Field

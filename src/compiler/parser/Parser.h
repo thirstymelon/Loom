@@ -42,8 +42,12 @@ class Parser {
     std::vector<VarDecl> globalDeclarations;
     std::vector<EnumDecl> enumDeclarations;
     std::unordered_map<std::string, Type> enumTypes;
+    std::unordered_map<std::string, Type> qualifiedEnumTypes;
+    std::unordered_set<std::string> definedEnumNames;
+    std::unordered_map<std::string, Type> unitTypes;
     std::vector<RecordDecl> recordDeclarations;
     std::unordered_map<std::string, Type> recordTypes;
+    std::unordered_map<std::string, Type> qualifiedRecordTypes;
     std::unordered_map<std::string, RecordDecl> genericRecordTemplates;
     std::unordered_map<std::string, Function> genericFunctionTemplates;
     std::unordered_set<std::string> instantiatedGenericFunctions;
@@ -51,6 +55,7 @@ class Parser {
     std::unordered_set<std::string> currentTypeParams;
     int testCounter = 0;
     std::unordered_map<std::size_t, std::string> fileModules;
+    std::unordered_set<std::size_t> formalVerificationSources;
     std::unordered_map<std::size_t, std::unordered_set<std::string>> fileImports;
     std::unordered_map<std::size_t, std::unordered_set<std::string>> fileUses;
     std::unordered_map<std::size_t, std::unordered_map<std::string, std::string>> fileImportAliases;
@@ -170,15 +175,29 @@ class Parser {
                 return 0;
         }
     }
-    Type resolveType(const Token& token) const {
+    Type resolveType(const Token& token, const std::string& modQualifier = "") const {
         if (currentTypeParams.count(token.text)) {
             Type t;
             t.kind = TypeKind::Record;
             t.name = token.text;
             return t;
         }
+        if (!modQualifier.empty()) {
+            auto qit = qualifiedRecordTypes.find(lower(modQualifier) + "." + token.text);
+            if (qit != qualifiedRecordTypes.end()) return qit->second;
+            auto qeit = qualifiedEnumTypes.find(lower(modQualifier) + "." + token.text);
+            if (qeit != qualifiedEnumTypes.end()) return qeit->second;
+            return Type::recordType(modQualifier + "." + token.text);
+        } else if (fileModules.count(token.sourceIndex)) {
+            auto qit = qualifiedRecordTypes.find(lower(fileModules.at(token.sourceIndex)) + "." + token.text);
+            if (qit != qualifiedRecordTypes.end()) return qit->second;
+            auto qeit = qualifiedEnumTypes.find(lower(fileModules.at(token.sourceIndex)) + "." + token.text);
+            if (qeit != qualifiedEnumTypes.end()) return qeit->second;
+        }
         auto known = enumTypes.find(token.text);
         if (known != enumTypes.end()) return known->second;
+        auto unitIt = unitTypes.find(token.text);
+        if (unitIt != unitTypes.end()) return unitIt->second;
         auto record = recordTypes.find(token.text);
         return record == recordTypes.end() ? parseType(token.text, token.line) : record->second;
     }
@@ -305,9 +324,8 @@ class Parser {
 
     void parseSpawnClauses(Expr& e) {
         while (at(K::Id)) {
-            std::string kw = t().text;
-            for (char& c : kw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (kw == "on") {
+            const std::string& kw = t().text;
+            if (kw == "On") {
                 pop();
                 auto onTarget = primary();
                 if (onTarget->kind == Expr::Kind::Variable) {
@@ -322,19 +340,19 @@ class Parser {
                     }
                 }
                 e.arguments.push_back(std::move(onTarget));
-            } else if (kw == "priority") {
+            } else if (kw == "Priority") {
                 pop();
                 Token p = expect(K::Number, "expected integer priority after 'Priority'");
                 e.spawnPriority = static_cast<std::uint32_t>(p.magnitude);
-            } else if (kw == "period") {
+            } else if (kw == "Period") {
                 int ln = t().line;
                 pop();
                 e.spawnPeriodUs = parseDurationUs(ln);
-            } else if (kw == "deadline") {
+            } else if (kw == "Deadline") {
                 int ln = t().line;
                 pop();
                 e.spawnDeadlineUs = parseDurationUs(ln);
-            } else if (kw == "stack") {
+            } else if (kw == "Stack") {
                 pop();
                 Token sb = expect(K::Number, "expected stack size in bytes after 'Stack'");
                 e.spawnStackBytes = static_cast<std::uint32_t>(sb.magnitude);
@@ -346,12 +364,11 @@ class Parser {
 
     void parseLoopBounds(Stmt& s) {
         while (at(K::Id)) {
-            std::string kw = t().text;
-            for (char& c : kw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (kw == "min" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Number) {
+            const std::string& kw = t().text;
+            if (kw == "Min" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Number) {
                 pop();
                 s.loopMinIterations = pop().magnitude;
-            } else if (kw == "max" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Number) {
+            } else if (kw == "Max" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Number) {
                 pop();
                 s.loopMaxIterations = pop().magnitude;
             } else {
@@ -361,9 +378,18 @@ class Parser {
     }
 
     Type parseTypeRef() {
+        bool isSec = false;
+        if (at(K::Id) && (t().text == "Secret" || t().text == "secret")) {
+            pop();
+            isSec = true;
+        }
         bool isVol = false;
         if (eat(K::Volatile)) {
             isVol = true;
+        }
+        if (!isSec && at(K::Id) && (t().text == "Secret" || t().text == "secret")) {
+            pop();
+            isSec = true;
         }
         bool isUniq = eat(K::Unique);
         Type base;
@@ -423,11 +449,7 @@ class Parser {
             expect(K::RBracket, "expected ']' after Pointer type parameter");
             base = Type::pointer(std::move(pointee));
         } else if (eat(K::Smt_Pointer) || (at(K::Id) && (t().text == "Smt_Pointer" || t().text == "Smart_Pointer"))) {
-            if (at(K::Id)) pop();
-            expect(K::LBracket, "expected '[' after 'Smt_Pointer'");
-            Type pointee = parseTypeRef();
-            expect(K::RBracket, "expected ']' after Smt_Pointer type parameter");
-            base = Type::smartPointer(std::move(pointee));
+            fail("Smt_Pointer[T] syntax has been removed; declare as 'T Smt_Pointer' instead");
         } else if (eat(K::Channel) || (at(K::Id) && (t().text == "Channel" || t().text == "channel"))) {
             if (at(K::Id)) pop();
             auto recIt = recordTypes.find("Channel");
@@ -490,10 +512,7 @@ class Parser {
                 expect(K::RBracket, "expected ']' after HMap types");
                 base = Type::hmapType(std::move(k), std::move(v));
             } else if (name.text == "Smt_Pointer" || name.text == "Smart_Pointer") {
-                expect(K::LBracket, "expected '[' after 'Smt_Pointer'");
-                Type pointee = parseTypeRef();
-                expect(K::RBracket, "expected ']' after Smt_Pointer type parameter");
-                base = Type::smartPointer(std::move(pointee));
+                fail("Smt_Pointer[T] syntax has been removed; declare as 'T Smt_Pointer' instead");
             } else if (name.text == "Channel" || name.text == "channel") {
                 expect(K::LBracket, "expected '[' after 'Channel'");
                 Type elem = parseTypeRef();
@@ -538,7 +557,10 @@ class Parser {
                 base = instantiateGenericRecord(name.text, typeArgs, name.line);
             } else {
                 Token lastTok = name;
+                std::string modQual;
                 while (eat(K::Dot)) {
+                    if (modQual.empty()) modQual = lastTok.text;
+                    else modQual += "." + lastTok.text;
                     lastTok = expect(K::Id, "expected type name after '.'");
                 }
                 if (eat(K::LBracket)) {
@@ -549,7 +571,7 @@ class Parser {
                     expect(K::RBracket, "expected ']' after type arguments");
                     base = instantiateGenericRecord(lastTok.text, typeArgs, lastTok.line);
                 } else {
-                    base = resolveType(lastTok);
+                    base = resolveType(lastTok, modQual);
                 }
             }
         } else {
@@ -638,6 +660,8 @@ class Parser {
             Type err = parseTypeRef();
             base.errorType = std::make_shared<Type>(std::move(err));
         }
+        if (isSec) base.isSecret = true;
+        if (isVol) base.isVolatile = true;
         return base;
     }
     void preScanTypes() {
@@ -688,6 +712,8 @@ class Parser {
             base = std::move(e);
         } else if (x.kind == K::Null) {
             base = make(Expr::Kind::NullLiteral, x);
+        } else if (x.kind == K::Id && x.text == "NOTHING") {
+            base = make(Expr::Kind::Nothing, x);
         } else if (x.kind == K::Address) {
             expect(K::LParen, "expected '(' after Address");
             auto target = expression();
@@ -765,6 +791,9 @@ class Parser {
             tryExpr->left = expression(8);
             if (eat(K::Or)) {
                 tryExpr->right = expression(8);
+            } else if (at(K::Id) && t().text == "Fallback") {
+                pop();
+                tryExpr->right = expression(8);
             }
             base = std::move(tryExpr);
         } else if (x.kind == K::Allocate) {
@@ -820,7 +849,7 @@ class Parser {
             };
             markWrap(*inner);
             base = std::move(inner);
-        } else if (x.kind == K::Join) {
+        } else if (x.kind == K::Join || (x.kind == K::Id && (x.text == "Await" || x.text == "await") && !at(K::LParen) && !at(K::Newline) && !at(K::Eof))) {
             if (at(K::Id) && (t().text == "Task" || t().text == "task") && pos + 1 < ts.size() && (ts[pos + 1].kind == K::Id || ts[pos + 1].kind == K::LParen)) pop();
             auto task = primary();
             auto e = make(Expr::Kind::Join, x);
@@ -884,13 +913,40 @@ class Parser {
                     }
                     x.text = monoName;
                 }
-                if (eat(K::LParen)) {
+                if ((x.text == "For_All" || x.text == "Exists") && eat(K::LParen)) {
+                    Token boundVar = expect(K::Id, "expected bound variable name in " + x.text);
+                    expect(K::In, "expected 'in' after bound variable in " + x.text);
+                    auto lo = expression();
+                    expect(K::DotDot, "expected '..' in quantifier range");
+                    auto hi = expression();
+                    expect(K::Comma, "expected ',' after quantifier range");
+                    auto body = expression();
+                    expect(K::RParen, "expected ')' after quantifier body");
+                    auto q = make(Expr::Kind::Quantifier, x);
+                    q->text = x.text;
+                    q->qualifier = boundVar.text;
+                    q->left = std::move(lo);
+                    q->right = std::move(hi);
+                    q->arguments.push_back(std::move(body));
+                    base = std::move(q);
+                } else if (eat(K::LParen)) {
                     auto call = make(Expr::Kind::Call, x);
                     if (!at(K::RParen)) {
                         do { call->arguments.push_back(expression()); } while (eat(K::Comma));
                     }
                     expect(K::RParen, "expected ')' after function arguments");
-                    base = std::move(call);
+                    if (x.text == "Declassify" && call->arguments.size() == 1) {
+                        auto dc = make(Expr::Kind::Declassify, x, std::move(call->arguments[0]));
+                        base = std::move(dc);
+                    } else if (x.text == "Comptime" && call->arguments.size() == 1) {
+                        auto ct = make(Expr::Kind::Comptime, x, std::move(call->arguments[0]));
+                        base = std::move(ct);
+                    } else if (x.text == "Old" && call->arguments.size() == 1) {
+                        auto oldE = make(Expr::Kind::Old, x, std::move(call->arguments[0]));
+                        base = std::move(oldE);
+                    } else {
+                        base = std::move(call);
+                    }
                 } else if (eat(K::Dot)) {
                     Token field = expectIdentOrWrite("expected field, enum variant, or function after '.'");
                     if (eat(K::LParen)) {
@@ -906,6 +962,10 @@ class Parser {
                         pop();
                         auto recLit = make(Expr::Kind::RecordLiteral, field);
                         recLit->qualifier = x.text;
+                        {
+                            Type rt = resolveType(field, x.text);
+                            if (rt.kind == TypeKind::Record) recLit->text = rt.name;
+                        }
                         newlines();
                         if (!at(K::RBrace)) {
                             do {
@@ -923,7 +983,8 @@ class Parser {
                         expect(K::RBrace, "expected '}' after record literal fields");
                         base = std::move(recLit);
                     } else if (enumTypes.count(x.text)) {
-                        x.text += "." + field.text;
+                        Type et = resolveType(x);
+                        x.text = (et.kind == TypeKind::Enum ? et.name : x.text) + "." + field.text;
                         base = make(Expr::Kind::EnumVariant, x);
                     } else {
                         auto var = make(Expr::Kind::Variable, x);
@@ -932,6 +993,10 @@ class Parser {
                 } else if (at(K::LBrace)) {
                     pop();
                     auto recLit = make(Expr::Kind::RecordLiteral, x);
+                    {
+                        Type rt = resolveType(x);
+                        if (rt.kind == TypeKind::Record) recLit->text = rt.name;
+                    }
                     newlines();
                     if (!at(K::RBrace)) {
                         do {
@@ -948,6 +1013,8 @@ class Parser {
                     newlines();
                     expect(K::RBrace, "expected '}' after record literal fields");
                     base = std::move(recLit);
+                } else if (x.text == "Comptime" && !at(K::Newline) && !at(K::Eof)) {
+                    base = make(Expr::Kind::Comptime, x, expression());
                 } else {
                     base = make(Expr::Kind::Variable, x);
                 }
@@ -1002,7 +1069,10 @@ class Parser {
                 }
             }
         } else if (x.kind == K::Minus || x.kind == K::Not || x.kind == K::Tilde) {
-            return make(Expr::Kind::Unary, x, primary());
+            auto u = make(Expr::Kind::Unary, x, primary());
+            if (x.kind == K::Tilde) u->text = "~";
+            else if (x.kind == K::Not) u->text = "not";
+            return u;
         } else if (x.kind == K::LBrace) {
             newlines();
             if (at(K::RBrace)) {
@@ -1139,6 +1209,11 @@ class Parser {
                 continue;
             }
             Token op = pop();
+            if (op.kind == K::Ampersand) op.text = "&";
+            else if (op.kind == K::Pipe) op.text = "|";
+            else if (op.kind == K::Caret) op.text = "^";
+            else if (op.kind == K::And) op.text = "and";
+            else if (op.kind == K::Or) op.text = "or";
             const int p = precedence(op.kind);
             lhs = make(Expr::Kind::Binary, op, std::move(lhs), expression(p + 1));
         }
@@ -1422,6 +1497,11 @@ class Parser {
             }
             if (isCompoundAssign(t().kind)) {
                 Token op = pop();
+            if (op.kind == K::Ampersand) op.text = "&";
+            else if (op.kind == K::Pipe) op.text = "|";
+            else if (op.kind == K::Caret) op.text = "^";
+            else if (op.kind == K::And) op.text = "and";
+            else if (op.kind == K::Or) op.text = "or";
                 Token binOp = compoundToBinaryToken(op);
                 auto val = expression();
                 s.kind = Stmt::Kind::TargetAssign;
@@ -1472,7 +1552,10 @@ class Parser {
             if (id.text == "Call" && at(K::Id)) {
                 fail("the 'Call' keyword has been removed from Loom; call procedures directly as '" + t().text + "(...)'");
             }
-            if (id.text == "Write_UART" && at(K::LParen)) {
+            if ((id.text == "Write_UART" ||
+                 ((id.text == "Write_Str" || id.text == "Print" || id.text == "Print_Line" || id.text == "Write" || id.text == "Write_Line") &&
+                  pos + 1 < ts.size() && ts[pos + 1].kind == K::String && hasInterpolation(ts[pos + 1].text))) &&
+                at(K::LParen)) {
                 parseWriteStatement(s, id.text);
                 return s;
             }
@@ -1500,7 +1583,10 @@ class Parser {
 
                 const Token& lastPart = parts.back();
                 if (at(K::LParen)) {
-                    if (lastPart.text == "Write_UART") {
+                    if (lastPart.text == "Write_UART" ||
+                        ((lastPart.text == "Write_Str" || lastPart.text == "Print" || lastPart.text == "Print_Line" ||
+                          lastPart.text == "Write" || lastPart.text == "Write_Line") &&
+                         pos + 1 < ts.size() && ts[pos + 1].kind == K::String && hasInterpolation(ts[pos + 1].text))) {
                         parseWriteStatement(s, lastPart.text);
                         return s;
                     }
@@ -1562,10 +1648,22 @@ class Parser {
                     s.member = parts[1].text;
                     if (isCompoundAssign(t().kind)) {
                         Token op = pop();
+            if (op.kind == K::Ampersand) op.text = "&";
+            else if (op.kind == K::Pipe) op.text = "|";
+            else if (op.kind == K::Caret) op.text = "^";
+            else if (op.kind == K::And) op.text = "and";
+            else if (op.kind == K::Or) op.text = "or";
                         Token binOp = compoundToBinaryToken(op);
                         auto rhs = expression();
                         auto lhsMember = make(Expr::Kind::Member, parts[1], make(Expr::Kind::Variable, parts[0]));
                         s.expr = make(Expr::Kind::Binary, binOp, std::move(lhsMember), std::move(rhs));
+                    } else if (at(K::Newline) || at(K::Eof) || at(K::RBrace) || at(K::End) || at(K::When) || at(K::Else)) {
+                        auto callExpr = make(Expr::Kind::Call, lastPart);
+                        callExpr->qualifier = joinPrefix(parts.size() - 1);
+                        callExpr->left = buildLeftChain(parts.size() - 1);
+                        s.kind = Stmt::Kind::Call;
+                        s.expr = std::move(callExpr);
+                        return s;
                     } else {
                         expect(K::Assign, "expected '=' after record field");
                         s.expr = expression();
@@ -1579,6 +1677,13 @@ class Parser {
                         s.kind = Stmt::Kind::TargetAssign;
                         s.target = cloneExpr(*target);
                         s.expr = make(Expr::Kind::Binary, binOp, std::move(target), std::move(rhs));
+                    } else if (at(K::Newline) || at(K::Eof) || at(K::RBrace) || at(K::End) || at(K::When) || at(K::Else)) {
+                        auto callExpr = make(Expr::Kind::Call, lastPart);
+                        callExpr->qualifier = joinPrefix(parts.size() - 1);
+                        callExpr->left = buildLeftChain(parts.size() - 1);
+                        s.kind = Stmt::Kind::Call;
+                        s.expr = std::move(callExpr);
+                        return s;
                     } else {
                         expect(K::Assign, "expected '=' after record field");
                         s.kind = Stmt::Kind::TargetAssign;
@@ -1617,6 +1722,11 @@ class Parser {
                 }
                 if (isCompoundAssign(t().kind)) {
                     Token op = pop();
+            if (op.kind == K::Ampersand) op.text = "&";
+            else if (op.kind == K::Pipe) op.text = "|";
+            else if (op.kind == K::Caret) op.text = "^";
+            else if (op.kind == K::And) op.text = "and";
+            else if (op.kind == K::Or) op.text = "or";
                     Token binOp = compoundToBinaryToken(op);
                     auto rhs = expression();
                     s.kind = Stmt::Kind::TargetAssign;
@@ -1628,7 +1738,11 @@ class Parser {
                     s.target = std::move(target);
                     s.expr = expression();
                 }
-            } else if (at(K::Newline) || at(K::Eof) || at(K::End) || at(K::When) || at(K::Else)) {
+            } else if (at(K::Newline) || at(K::Eof) || at(K::End) || at(K::When) || at(K::Else) || at(K::RBrace)) {
+                if (id.text == "NOTHING") {
+                    s.kind = Stmt::Kind::Nothing;
+                    return s;
+                }
                 auto callExpr = make(Expr::Kind::Call, id);
                 s.kind = Stmt::Kind::Call;
                 s.expr = std::move(callExpr);
@@ -1638,6 +1752,11 @@ class Parser {
                 s.name = id.text;
                 if (isCompoundAssign(t().kind)) {
                     Token op = pop();
+            if (op.kind == K::Ampersand) op.text = "&";
+            else if (op.kind == K::Pipe) op.text = "|";
+            else if (op.kind == K::Caret) op.text = "^";
+            else if (op.kind == K::And) op.text = "and";
+            else if (op.kind == K::Or) op.text = "or";
                     Token binOp = compoundToBinaryToken(op);
                     auto rhs = expression();
                     auto lhsVar = make(Expr::Kind::Variable, id);
@@ -1655,6 +1774,78 @@ class Parser {
         }
         return s;
     }
+    std::string parseLasmBracedBody() {
+        expect(K::LBrace, "expected '{' after LASM");
+        std::string out;
+        std::string curLine;
+        int depth = 1;
+        bool needSpace = false;
+        while (!at(K::Eof) && depth > 0) {
+            if (at(K::LBrace)) {
+                depth++;
+                curLine += "{";
+                needSpace = false;
+                pop();
+            } else if (at(K::RBrace)) {
+                depth--;
+                if (depth == 0) {
+                    pop();
+                    break;
+                }
+                curLine += "}";
+                needSpace = false;
+                pop();
+            } else if (at(K::Newline)) {
+                if (!curLine.empty()) {
+                    if (!out.empty()) out += "\n";
+                    out += curLine;
+                    curLine.clear();
+                }
+                needSpace = false;
+                pop();
+            } else if (at(K::Id) && t().text == "Raw" && pos + 1 < ts.size() && ts[pos + 1].kind == K::String) {
+                pop();
+                Token strTok = pop();
+                if (!curLine.empty()) {
+                    if (!out.empty()) out += "\n";
+                    out += curLine;
+                    curLine.clear();
+                }
+                if (!out.empty()) out += "\n";
+                out += strTok.text;
+                needSpace = false;
+            } else {
+                Token tok = pop();
+                std::string txt = tok.text;
+                if (tok.kind == K::Comma) {
+                    curLine += ", ";
+                    needSpace = false;
+                } else if (tok.kind == K::Colon) {
+                    curLine += ":";
+                    needSpace = false;
+                } else if (tok.kind == K::LBracket || tok.kind == K::LParen) {
+                    if (needSpace && !curLine.empty() && curLine.back() != ' ') curLine += " ";
+                    curLine += txt;
+                    needSpace = false;
+                } else if (tok.kind == K::RBracket || tok.kind == K::RParen || tok.kind == K::Dot) {
+                    curLine += txt;
+                    needSpace = (tok.kind != K::Dot);
+                } else {
+                    if (needSpace && !curLine.empty() && curLine.back() != ' ' && curLine.back() != '[' && curLine.back() != '(' && curLine.back() != '.') {
+                        curLine += " ";
+                    }
+                    curLine += txt;
+                    needSpace = true;
+                }
+            }
+        }
+        if (!curLine.empty()) {
+            if (!out.empty()) out += "\n";
+            out += curLine;
+        }
+        return out;
+    }
+
     std::vector<Stmt> statementsForMatchCase() {
         std::vector<Stmt> out;
         bool hasEnsureInThisBlock = false;
@@ -1721,10 +1912,12 @@ class Parser {
                 if (eat(K::Until)) {
                     s.until = true;
                     s.expr = expression();
+                    parseLoopBounds(s);
                     requireLineEnd("Loop until condition");
                 } else if (eat(K::While)) {
                     s.whileLoop = true;
                     s.expr = expression();
+                    parseLoopBounds(s);
                     requireLineEnd("Loop while condition");
                 } else if (at(K::Id) && (peek(1).kind == K::In || peek(1).kind == K::Comma)) {
                     s.kind = Stmt::Kind::ForIn;
@@ -1741,11 +1934,26 @@ class Parser {
                         s.isRange = true;
                         s.rangeEnd = expression();
                     }
+                    parseLoopBounds(s);
                     requireLineEnd("Loop in collection");
                 } else {
                     requireLineEnd("Loop");
                 }
                 s.body = statements(true);
+                {
+                    std::vector<Stmt> filtered;
+                    filtered.reserve(s.body.size());
+                    for (auto& bs : s.body) {
+                        if (bs.kind == Stmt::Kind::Keep && bs.expr) {
+                            s.loopHoldings.push_back(std::move(bs.expr));
+                        } else if (bs.kind == Stmt::Kind::StepDown && bs.expr) {
+                            s.loopDecreasings.push_back(std::move(bs.expr));
+                        } else {
+                            filtered.push_back(std::move(bs));
+                        }
+                    }
+                    s.body = std::move(filtered);
+                }
                 endPair("", "Loop");
             } else if (at(K::Match)) {
                 Token matchTok = pop();
@@ -1776,8 +1984,12 @@ class Parser {
                         mc.guard = expression();
                     }
                     expect(K::Colon, "expected ':' after When pattern");
-                    requireLineEnd("When pattern");
-                    mc.body = statementsForMatchCase();
+                    if (at(K::Newline)) {
+                        mc.body = statementsForMatchCase();
+                    } else {
+                        mc.body.push_back(parseSingleStmt());
+                        requireLineEnd("When single statement");
+                    }
                     s.matchCases.push_back(std::move(mc));
                     newlines();
                 }
@@ -1789,8 +2001,12 @@ class Parser {
                     mc.length = static_cast<int>(defTok.length > 0 ? defTok.length : 1);
                     mc.isDefault = true;
                     expect(K::Colon, "expected ':' after default");
-                    requireLineEnd("default in Match");
-                    mc.body = statementsForMatchCase();
+                    if (at(K::Newline)) {
+                        mc.body = statementsForMatchCase();
+                    } else {
+                        mc.body.push_back(parseSingleStmt());
+                        requireLineEnd("Default single statement");
+                    }
                     s.matchCases.push_back(std::move(mc));
                     newlines();
                 } else if (at(K::Else)) {
@@ -1801,12 +2017,86 @@ class Parser {
             } else if (at(K::Unsafe)) {
                 pop();
                 s.kind = Stmt::Kind::UnsafeBlock;
-                requireLineEnd("Unsafe");
-                s.body = statements(false);
-                expect(K::End, "expected 'End Unsafe'");
-                if (!eat(K::Unsafe)) {
-                    fail("expected 'Unsafe' after 'End'");
+                if (eat(K::LBrace)) {
+                    if (at(K::Newline)) {
+                        s.body = statements(false, false, true);
+                    } else {
+                        while (!at(K::RBrace) && !at(K::Newline) && !at(K::Eof)) {
+                            s.body.push_back(parseSingleStmt());
+                        }
+                        newlines();
+                    }
+                    expect(K::RBrace, "expected '}' after Unsafe block");
+                } else {
+                    requireLineEnd("Unsafe");
+                    s.body = statements(false);
+                    expect(K::End, "expected 'End Unsafe'");
+                    if (!eat(K::Unsafe)) {
+                        fail("expected 'Unsafe' after 'End'");
+                    }
                 }
+            } else if (at(K::Try)) {
+                Token tryTok = pop();
+                s.kind = Stmt::Kind::TryFallback;
+                s.line = tryTok.line;
+                s.column = tryTok.column;
+                s.length = static_cast<int>(tryTok.length > 0 ? tryTok.length : 1);
+                if (eat(K::LBrace)) {
+                    newlines();
+                    while (!at(K::RBrace) && !at(K::Eof)) {
+                        s.body.push_back(parseSingleStmt());
+                        newlines();
+                    }
+                    expect(K::RBrace, "expected '}' after try block");
+                } else {
+                    s.body.push_back(parseSingleStmt());
+                }
+                newlines();
+                if (at(K::Id) && t().text == "Fallback") {
+                    pop();
+                    if (eat(K::LBrace)) {
+                        newlines();
+                        while (!at(K::RBrace) && !at(K::Eof)) {
+                            s.elseBody.push_back(parseSingleStmt());
+                            newlines();
+                        }
+                        expect(K::RBrace, "expected '}' after fallback block");
+                    } else {
+                        s.elseBody.push_back(parseSingleStmt());
+                    }
+                }
+            } else if (at(K::Id) && t().text == "Keep" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Colon) {
+                pop();
+                expect(K::Colon, "expected ':' after Keep");
+                s.kind = Stmt::Kind::Keep;
+                s.expr = expression();
+            } else if (at(K::Id) && t().text == "Step_Down" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Colon) {
+                pop();
+                expect(K::Colon, "expected ':' after Step_Down");
+                s.kind = Stmt::Kind::StepDown;
+                s.expr = expression();
+            } else if (at(K::Id) && t().text == "Prove" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
+                pop();
+                expect(K::LParen, "expected '(' after Prove");
+                s.kind = Stmt::Kind::Prove;
+                s.expr = expression();
+                expect(K::RParen, "expected ')' after Prove condition");
+            } else if (at(K::Id) && t().text == "Trust" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
+                pop();
+                expect(K::LParen, "expected '(' after Trust");
+                s.kind = Stmt::Kind::Trust;
+                s.expr = expression();
+                expect(K::RParen, "expected ')' after Trust condition");
+            } else if (at(K::Id) && t().text == "Zeroize" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
+                pop();
+                expect(K::LParen, "expected '(' after Zeroize");
+                s.kind = Stmt::Kind::Zeroize;
+                s.expr = expression();
+                expect(K::RParen, "expected ')' after Zeroize target");
+            } else if ((at(K::Id) && (t().text == "LASM" || t().text == "lasm")) && pos + 1 < ts.size() && ts[pos + 1].kind == K::LBrace) {
+                pop();
+                s.kind = Stmt::Kind::AsmBlock;
+                s.asmTemplate = parseLasmBracedBody();
             } else if (at(K::Id) && (t().text == "Asm" || t().text == "asm") && pos + 1 < ts.size() && ts[pos + 1].kind == K::Newline) {
                 pop();
                 s.kind = Stmt::Kind::AsmBlock;
@@ -1833,14 +2123,30 @@ class Parser {
             } else if ((at(K::Lock) || (at(K::Id) && (t().text == "Lock" || t().text == "lock"))) && pos + 1 < ts.size() && ts[pos + 1].kind != K::Equal && ts[pos + 1].kind != K::Colon && ts[pos + 1].kind != K::Dot) {
                 pop();
                 s.kind = Stmt::Kind::Lock;
-                s.expr = expression();
-                requireLineEnd("Lock");
-                s.body = statements(true);
-                expect(K::End, "expected 'End Lock'");
-                if (at(K::Lock) || (at(K::Id) && (t().text == "Lock" || t().text == "lock"))) {
-                    pop();
+                if (at(K::Id) && pos + 1 < ts.size() && ts[pos + 1].kind == K::LBrace) {
+                    s.expr = make(Expr::Kind::Variable, pop());
                 } else {
-                    fail("expected 'Lock' after 'End'");
+                    s.expr = expression();
+                }
+                if (eat(K::LBrace)) {
+                    if (at(K::Newline)) {
+                        s.body = statements(true, false, true);
+                    } else {
+                        while (!at(K::RBrace) && !at(K::Newline) && !at(K::Eof)) {
+                            s.body.push_back(parseSingleStmt());
+                        }
+                        newlines();
+                    }
+                    expect(K::RBrace, "expected '}' after Lock block");
+                } else {
+                    requireLineEnd("Lock");
+                    s.body = statements(true);
+                    expect(K::End, "expected 'End Lock'");
+                    if (at(K::Lock) || (at(K::Id) && (t().text == "Lock" || t().text == "lock"))) {
+                        pop();
+                    } else {
+                        fail("expected 'Lock' after 'End'");
+                    }
                 }
             } else {
                 s = parseSingleStmt();
@@ -1854,12 +2160,12 @@ class Parser {
         }
         return out;
     }
-    std::vector<Stmt> statements(bool nested, bool allowElse = false) {
+    std::vector<Stmt> statements(bool nested, bool allowElse = false, bool stopAtRBrace = false) {
         std::vector<Stmt> out;
         bool hasEnsureInThisBlock = false;
         newlines();
-        while (!at(K::Eof) && !(nested && at(K::End)) && !(allowElse && at(K::Else))) {
-            if (!nested && at(K::End))
+        while (!at(K::Eof) && !(nested && at(K::End)) && !(allowElse && at(K::Else)) && !(stopAtRBrace && at(K::RBrace))) {
+            if (!nested && (at(K::End) || (stopAtRBrace && at(K::RBrace))))
                 break;
             if (at(K::Block))
                 fail("missing 'End <function-name>' before next Block");
@@ -1922,10 +2228,12 @@ class Parser {
                 if (eat(K::Until)) {
                     s.until = true;
                     s.expr = expression();
+                    parseLoopBounds(s);
                     requireLineEnd("Loop until condition");
                 } else if (eat(K::While)) {
                     s.whileLoop = true;
                     s.expr = expression();
+                    parseLoopBounds(s);
                     requireLineEnd("Loop while condition");
                 } else if (at(K::Id) && (peek(1).kind == K::In || peek(1).kind == K::Comma)) {
                     s.kind = Stmt::Kind::ForIn;
@@ -1942,11 +2250,26 @@ class Parser {
                         s.isRange = true;
                         s.rangeEnd = expression();
                     }
+                    parseLoopBounds(s);
                     requireLineEnd("Loop in collection");
                 } else {
                     requireLineEnd("Loop");
                 }
                 s.body = statements(true);
+                {
+                    std::vector<Stmt> filtered;
+                    filtered.reserve(s.body.size());
+                    for (auto& bs : s.body) {
+                        if (bs.kind == Stmt::Kind::Keep && bs.expr) {
+                            s.loopHoldings.push_back(std::move(bs.expr));
+                        } else if (bs.kind == Stmt::Kind::StepDown && bs.expr) {
+                            s.loopDecreasings.push_back(std::move(bs.expr));
+                        } else {
+                            filtered.push_back(std::move(bs));
+                        }
+                    }
+                    s.body = std::move(filtered);
+                }
                 endPair("", "Loop");
             } else if (at(K::Match)) {
                 Token matchTok = pop();
@@ -1977,8 +2300,12 @@ class Parser {
                         mc.guard = expression();
                     }
                     expect(K::Colon, "expected ':' after When pattern");
-                    requireLineEnd("When pattern");
-                    mc.body = statementsForMatchCase();
+                    if (at(K::Newline)) {
+                        mc.body = statementsForMatchCase();
+                    } else {
+                        mc.body.push_back(parseSingleStmt());
+                        requireLineEnd("When single statement");
+                    }
                     s.matchCases.push_back(std::move(mc));
                     newlines();
                 }
@@ -1990,8 +2317,12 @@ class Parser {
                     mc.length = static_cast<int>(defTok.length > 0 ? defTok.length : 1);
                     mc.isDefault = true;
                     expect(K::Colon, "expected ':' after default");
-                    requireLineEnd("default in Match");
-                    mc.body = statementsForMatchCase();
+                    if (at(K::Newline)) {
+                        mc.body = statementsForMatchCase();
+                    } else {
+                        mc.body.push_back(parseSingleStmt());
+                        requireLineEnd("Default single statement");
+                    }
                     s.matchCases.push_back(std::move(mc));
                     newlines();
                 } else if (at(K::Else)) {
@@ -2002,12 +2333,86 @@ class Parser {
             } else if (at(K::Unsafe)) {
                 pop();
                 s.kind = Stmt::Kind::UnsafeBlock;
-                requireLineEnd("Unsafe");
-                s.body = statements(false);
-                expect(K::End, "expected 'End Unsafe'");
-                if (!eat(K::Unsafe)) {
-                    fail("expected 'Unsafe' after 'End'");
+                if (eat(K::LBrace)) {
+                    if (at(K::Newline)) {
+                        s.body = statements(false, false, true);
+                    } else {
+                        while (!at(K::RBrace) && !at(K::Newline) && !at(K::Eof)) {
+                            s.body.push_back(parseSingleStmt());
+                        }
+                        newlines();
+                    }
+                    expect(K::RBrace, "expected '}' after Unsafe block");
+                } else {
+                    requireLineEnd("Unsafe");
+                    s.body = statements(false);
+                    expect(K::End, "expected 'End Unsafe'");
+                    if (!eat(K::Unsafe)) {
+                        fail("expected 'Unsafe' after 'End'");
+                    }
                 }
+            } else if (at(K::Try)) {
+                Token tryTok = pop();
+                s.kind = Stmt::Kind::TryFallback;
+                s.line = tryTok.line;
+                s.column = tryTok.column;
+                s.length = static_cast<int>(tryTok.length > 0 ? tryTok.length : 1);
+                if (eat(K::LBrace)) {
+                    newlines();
+                    while (!at(K::RBrace) && !at(K::Eof)) {
+                        s.body.push_back(parseSingleStmt());
+                        newlines();
+                    }
+                    expect(K::RBrace, "expected '}' after try block");
+                } else {
+                    s.body.push_back(parseSingleStmt());
+                }
+                newlines();
+                if (at(K::Id) && t().text == "Fallback") {
+                    pop();
+                    if (eat(K::LBrace)) {
+                        newlines();
+                        while (!at(K::RBrace) && !at(K::Eof)) {
+                            s.elseBody.push_back(parseSingleStmt());
+                            newlines();
+                        }
+                        expect(K::RBrace, "expected '}' after fallback block");
+                    } else {
+                        s.elseBody.push_back(parseSingleStmt());
+                    }
+                }
+            } else if (at(K::Id) && t().text == "Keep" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Colon) {
+                pop();
+                expect(K::Colon, "expected ':' after Keep");
+                s.kind = Stmt::Kind::Keep;
+                s.expr = expression();
+            } else if (at(K::Id) && t().text == "Step_Down" && pos + 1 < ts.size() && ts[pos + 1].kind == K::Colon) {
+                pop();
+                expect(K::Colon, "expected ':' after Step_Down");
+                s.kind = Stmt::Kind::StepDown;
+                s.expr = expression();
+            } else if (at(K::Id) && t().text == "Prove" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
+                pop();
+                expect(K::LParen, "expected '(' after Prove");
+                s.kind = Stmt::Kind::Prove;
+                s.expr = expression();
+                expect(K::RParen, "expected ')' after Prove condition");
+            } else if (at(K::Id) && t().text == "Trust" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
+                pop();
+                expect(K::LParen, "expected '(' after Trust");
+                s.kind = Stmt::Kind::Trust;
+                s.expr = expression();
+                expect(K::RParen, "expected ')' after Trust condition");
+            } else if (at(K::Id) && t().text == "Zeroize" && pos + 1 < ts.size() && ts[pos + 1].kind == K::LParen) {
+                pop();
+                expect(K::LParen, "expected '(' after Zeroize");
+                s.kind = Stmt::Kind::Zeroize;
+                s.expr = expression();
+                expect(K::RParen, "expected ')' after Zeroize target");
+            } else if ((at(K::Id) && (t().text == "LASM" || t().text == "lasm")) && pos + 1 < ts.size() && ts[pos + 1].kind == K::LBrace) {
+                pop();
+                s.kind = Stmt::Kind::AsmBlock;
+                s.asmTemplate = parseLasmBracedBody();
             } else if (at(K::Id) && (t().text == "Asm" || t().text == "asm") && pos + 1 < ts.size() && ts[pos + 1].kind == K::Newline) {
                 pop();
                 s.kind = Stmt::Kind::AsmBlock;
@@ -2034,14 +2439,30 @@ class Parser {
             } else if ((at(K::Lock) || (at(K::Id) && (t().text == "Lock" || t().text == "lock"))) && pos + 1 < ts.size() && ts[pos + 1].kind != K::Equal && ts[pos + 1].kind != K::Colon && ts[pos + 1].kind != K::Dot) {
                 pop();
                 s.kind = Stmt::Kind::Lock;
-                s.expr = expression();
-                requireLineEnd("Lock");
-                s.body = statements(true);
-                expect(K::End, "expected 'End Lock'");
-                if (at(K::Lock) || (at(K::Id) && (t().text == "Lock" || t().text == "lock"))) {
-                    pop();
+                if (at(K::Id) && pos + 1 < ts.size() && ts[pos + 1].kind == K::LBrace) {
+                    s.expr = make(Expr::Kind::Variable, pop());
                 } else {
-                    fail("expected 'Lock' after 'End'");
+                    s.expr = expression();
+                }
+                if (eat(K::LBrace)) {
+                    if (at(K::Newline)) {
+                        s.body = statements(true, false, true);
+                    } else {
+                        while (!at(K::RBrace) && !at(K::Newline) && !at(K::Eof)) {
+                            s.body.push_back(parseSingleStmt());
+                        }
+                        newlines();
+                    }
+                    expect(K::RBrace, "expected '}' after Lock block");
+                } else {
+                    requireLineEnd("Lock");
+                    s.body = statements(true);
+                    expect(K::End, "expected 'End Lock'");
+                    if (at(K::Lock) || (at(K::Id) && (t().text == "Lock" || t().text == "lock"))) {
+                        pop();
+                    } else {
+                        fail("expected 'Lock' after 'End'");
+                    }
                 }
             } else {
                 s = parseSingleStmt();
@@ -2054,6 +2475,11 @@ class Parser {
         return out;
     }
     VarDecl declaration([[maybe_unused]] bool global = false) {
+        bool isGhost = false;
+        if (at(K::Id) && t().text == "Ghost") {
+            pop();
+            isGhost = true;
+        }
         bool isRef = eat(K::Ref);
         bool isMut = false;
         if (!isRef) isMut = eat(K::Mut);
@@ -2071,6 +2497,7 @@ class Parser {
         Type typ = parseTypeRef();
         if (typ.isUnique && typ.uniqueName.empty()) typ.uniqueName = n.text;
         VarDecl value(n.text, std::move(typ), n.line, constant, nullptr, n.sourceIndex, isRef, isMut);
+        value.isGhost = isGhost;
         if (eat(K::Assign)) value.initializer = expression();
         if (constant && !value.initializer)
             throw Error("line " + std::to_string(n.line) + ": Constant '" + n.text + "' requires an initializer");
@@ -2079,6 +2506,7 @@ class Parser {
     void parseList(std::vector<VarDecl>& out, const std::vector<K>& stops, const std::string& listName) {
         newlines();
         auto stopped = [&]() {
+            if (at(K::Id) && t().text == "Proves") return true;
             for (K k : stops)
                 if (at(k))
                     return true;
@@ -2269,6 +2697,9 @@ class Parser {
             }
         }
         parseBlockUses();
+        if (at(K::Id) && t().text == "Proves") {
+            fail("Proves section must appear after Declares and before Implements");
+        }
         bool hadDeclares = false;
         if (eat(K::Declares)) {
             hadDeclares = true;
@@ -2276,7 +2707,12 @@ class Parser {
             parseBlockUses();
         }
         parseBlockUses();
-        if (hadTakes || hadProduces || hadDeclares) {
+        if (at(K::Id) && t().text == "Proves") {
+            parseProvesSection(f);
+            parseBlockUses();
+        }
+        parseBlockUses();
+        if (hadTakes || hadProduces || hadDeclares || f.hasProves) {
             expect(K::Implements, "expected Implements after operator header");
             requireLineEnd("Implements");
         } else {
@@ -2294,12 +2730,51 @@ class Parser {
         return f;
     }
 
-    Function function(bool isInterrupt = false) {
+    void parseProvesSection(Function& f) {
+        f.hasProves = true;
+        pop(); // 'Proves'
+        requireLineEnd("Proves");
+        newlines();
+        while (!at(K::Declares) && !at(K::Implements) && !at(K::Use) && !at(K::End) && !at(K::Eof)) {
+            if (!at(K::Id)) fail("expected proof clause (Given, Guarantees, Guarantees_On_Error, Reads, Writes, Decreasing) in Proves");
+            Token kw = pop();
+            expect(K::Colon, "expected ':' after '" + kw.text + "' in Proves");
+            if (kw.text == "Given") {
+                f.proofGivens.push_back(expression());
+            } else if (kw.text == "Guarantees") {
+                f.proofGuarantees.push_back(expression());
+            } else if (kw.text == "Guarantees_On_Error") {
+                f.proofGuaranteesOnError.push_back(expression());
+            } else if (kw.text == "Decreasing") {
+                f.proofDecreasings.push_back(expression());
+            } else if (kw.text == "Reads" || kw.text == "Writes") {
+                auto& dest = (kw.text == "Reads") ? f.proofReads : f.proofWrites;
+                do {
+                    Token id = expect(K::Id, "expected identifier in " + kw.text);
+                    dest.push_back(id.text);
+                } while (eat(K::Comma));
+            } else {
+                fail("unknown Proves clause '" + kw.text + "'");
+            }
+            if (!at(K::Newline) && !at(K::Declares) && !at(K::Implements) && !at(K::End) && !at(K::Eof))
+                fail("expected newline after Proves clause");
+            newlines();
+        }
+    }
+
+    Function function(bool isInterrupt = false, bool isVolatile = false, bool isComptime = false, bool isNoAlloc = false, bool isNoPanic = false, bool isAsync = false, bool isGhost = false) {
         if (!isInterrupt && eat(K::Interrupt)) isInterrupt = true;
+        if (!isVolatile && eat(K::Volatile)) isVolatile = true;
         Token b = expect(K::Block, "expected Block");
         Function f;
         f.line = b.line;
         f.isInterrupt = isInterrupt;
+        f.isVolatile = isVolatile;
+        f.isComptime = isComptime;
+        f.isNoAlloc = isNoAlloc;
+        f.isNoPanic = isNoPanic;
+        f.isAsync = isAsync;
+        f.isGhost = isGhost;
         Token name = expectIdentOrWrite("expected function name after Block");
         std::string originalBlockName = name.text;
         f.name = name.text;
@@ -2337,6 +2812,17 @@ class Parser {
                 f.typeParams.push_back(tp.text);
             } while (eat(K::Comma));
             expect(K::RBracket, "expected ']' after type parameters");
+        }
+        if (at(K::Id) && (t().text == "Requires" || t().text == "requires")) {
+            pop();
+            bool paren = eat(K::LParen);
+            do {
+                Token tp = expect(K::Id, "expected type parameter in Requires clause");
+                expect(K::Colon, "expected ':' after type parameter in Requires clause");
+                Token tr = expect(K::Id, "expected constraint name in Requires clause");
+                f.requiresConstraints.push_back(tp.text + ":" + tr.text);
+            } while (eat(K::Comma));
+            if (paren) expect(K::RParen, "expected ')' after Requires constraints");
         }
         for (const auto& tp : f.typeParams) currentTypeParams.insert(tp);
         if (at(K::LParen))
@@ -2408,6 +2894,9 @@ class Parser {
             }
         }
         parseBlockUses();
+        if (at(K::Id) && t().text == "Proves") {
+            fail("Proves section must appear after Declares and before Implements");
+        }
         bool hadDeclares = false;
         if (eat(K::Declares)) {
             hadDeclares = true;
@@ -2415,7 +2904,12 @@ class Parser {
             parseBlockUses();
         }
         parseBlockUses();
-        if (hadTakes || hadProduces || hadDeclares) {
+        if (at(K::Id) && t().text == "Proves") {
+            parseProvesSection(f);
+            parseBlockUses();
+        }
+        parseBlockUses();
+        if (hadTakes || hadProduces || hadDeclares || f.hasProves) {
             expect(K::Implements, "expected Implements after function header");
             requireLineEnd("Implements");
         } else {
@@ -2483,12 +2977,19 @@ class Parser {
             if (!underlying.integer())
                 throw Error("line " + std::to_string(underlyingToken.line) + ": enum underlying type must be a fixed-width integer");
         }
+        std::string modName = fileModules.count(start.sourceIndex) ? lower(fileModules.at(start.sourceIndex)) : "";
         bool isDuplicateEnum = std::any_of(enumDeclarations.begin(), enumDeclarations.end(), [&](const EnumDecl& d) {
-            return d.name == name.text;
+            std::string dMod = fileModules.count(d.sourceIndex) ? lower(fileModules.at(d.sourceIndex)) : "";
+            return dMod == modName && (d.name == name.text || (!modName.empty() && d.name == modName + "__" + name.text));
         });
         if (isDuplicateEnum) throw Error("line " + std::to_string(name.line) + ": duplicate enum '" + name.text + "'");
-        EnumDecl decl{name.text, underlying, {}, start.line, start.sourceIndex};
-        enumTypes.insert_or_assign(name.text, Type::enumType(name.text, underlying.bits, underlying.kind == TypeKind::Signed));
+        std::string canonicalEnumName = (!modName.empty() && !definedEnumNames.insert(name.text).second) ? (modName + "__" + name.text) : name.text;
+        EnumDecl decl{canonicalEnumName, underlying, {}, start.line, start.sourceIndex};
+        Type enumTy = Type::enumType(canonicalEnumName, underlying.bits, underlying.kind == TypeKind::Signed);
+        if (!modName.empty()) {
+            qualifiedEnumTypes.insert_or_assign(modName + "." + name.text, enumTy);
+        }
+        enumTypes.insert_or_assign(name.text, enumTy);
         requireLineEnd("enum header");
         newlines();
         std::uint64_t nextAutoVal = 0;
@@ -2537,12 +3038,15 @@ class Parser {
             Token a = expect(K::Number, "expected alignment integer after Align");
             alignment = static_cast<unsigned>(a.magnitude);
         }
+        std::string modName = fileModules.count(start.sourceIndex) ? lower(fileModules.at(start.sourceIndex)) : "";
         bool isDuplicateRecord = std::any_of(recordDeclarations.begin(), recordDeclarations.end(), [&](const RecordDecl& d) {
-            return d.name == name.text;
+            std::string dMod = fileModules.count(d.sourceIndex) ? lower(fileModules.at(d.sourceIndex)) : "";
+            return dMod == modName && d.name == name.text;
         });
         if (isDuplicateRecord)
             throw Error("line " + std::to_string(name.line) + ": duplicate type '" + name.text + "'");
-        RecordDecl decl{name.text, {}, start.line, start.sourceIndex, isPacked, alignment, typeParams, {}, false, isTagged, parentName, endian};
+        std::string canonicalName = (!modName.empty() && modName != "main") ? (fileModules.at(start.sourceIndex) + "." + name.text) : name.text;
+        RecordDecl decl{canonicalName, {}, start.line, start.sourceIndex, isPacked, alignment, typeParams, {}, false, isTagged, parentName, endian};
         requireLineEnd("record header");
         newlines();
         for (const auto& tp : typeParams) currentTypeParams.insert(tp);
@@ -2554,6 +3058,23 @@ class Parser {
                 requireLineEnd("Drop header");
                 newlines();
                 decl.dropBody = statements(true);
+                break;
+            }
+            if (at(K::Id) && t().text == "Proves") {
+                pop();
+                requireLineEnd("Record Proves");
+                newlines();
+                while (!at(K::End) && !at(K::Eof)) {
+                    if (at(K::Id) && t().text == "Invariant") {
+                        pop();
+                        expect(K::Colon, "expected ':' after Invariant");
+                        decl.invariants.push_back(std::shared_ptr<Expr>(expression().release()));
+                        if (!at(K::Newline) && !at(K::End)) fail("expected newline after Record Invariant");
+                        newlines();
+                    } else {
+                        fail("expected 'Invariant:' inside Record Proves section");
+                    }
+                }
                 break;
             }
             Token field;
@@ -2577,7 +3098,11 @@ class Parser {
         Token close = expect(K::Id, "expected record name after End");
         if (close.text != name.text) throw Error("line " + std::to_string(close.line) + ": mismatched record ending; expected 'End " + name.text + "'");
         if (decl.fields.empty()) throw Error("line " + std::to_string(start.line) + ": Record must declare at least one field");
-        recordTypes.insert_or_assign(name.text, Type::recordType(name.text));
+        Type recType = Type::recordType(canonicalName);
+        if (!modName.empty()) {
+            qualifiedRecordTypes.insert_or_assign(modName + "." + name.text, recType);
+        }
+        recordTypes.insert_or_assign(name.text, recType);
         if (!decl.typeParams.empty()) {
             genericRecordTemplates[name.text] = decl;
         } else {
@@ -3088,10 +3613,7 @@ class Parser {
                         gm.imports.insert(lower(imp));
                         (void)impSrc;
                     } else if (eat(K::Use)) {
-                        std::string u = parseDottedName("use");
-                        requireLineEnd("use declaration");
-                        gm.imports.insert(lower(u));
-                        gm.uses.insert(lower(u));
+                        fail("'Use' has been removed; use 'Import <Module>' or 'Import <Module> as <Alias>'");
                     } else if (at(K::Enum)) {
                         enumeration();
                     } else if (at(K::Tagged)) {
@@ -3154,6 +3676,14 @@ class Parser {
                     moduleInstantiations.push_back(std::move(inst));
                     continue;
                 }
+                if (at(K::Id) && t().text == "with") {
+                    pop();
+                    Token fv = expect(K::Id, "expected 'Formal_Verification' after 'with'");
+                    if (fv.text != "Formal_Verification") {
+                        fail("expected 'Formal_Verification' after 'Module ... with'");
+                    }
+                    formalVerificationSources.insert(mSrc);
+                }
                 requireLineEnd("Module declaration");
                 fileModules[mSrc] = mName;
                 continue;
@@ -3198,12 +3728,7 @@ class Parser {
                 continue;
             }
             if (eat(K::Use)) {
-                std::size_t uSrc = t().sourceIndex;
-                std::string u = parseDottedName("use");
-                requireLineEnd("use declaration");
-                fileImports[uSrc].insert(lower(u));
-                fileUses[uSrc].insert(lower(u));
-                continue;
+                fail("'Use' has been removed; use 'Import <Module>' or 'Import <Module> as <Alias>'");
             }
             if (eat(K::Extern)) {
                 if (at(K::String)) pop(); // optional "c" ABI string
@@ -3244,18 +3769,30 @@ class Parser {
                 continue;
             }
             if (at(K::Operator)) {
-                fs.push_back(operatorBlock());
-                continue;
+                fail("Operator overloading has been removed from Loom; use named Blocks instead");
             }
-            if (at(K::Interrupt)) {
+            if (at(K::Id) && t().text == "Unit" && pos + 2 < ts.size() && ts[pos + 1].kind == K::Id && ts[pos + 2].kind == K::Colon) {
                 pop();
-                Function fn = function(/*isInterrupt=*/true);
-                if (fn.typeParams.empty()) {
-                    fs.push_back(std::move(fn));
-                }
+                Token uName = pop();
+                expect(K::Colon, "expected ':' after Unit name");
+                Type baseT = parseTypeRef();
+                baseT.unitDims[uName.text] = 1;
+                unitTypes[uName.text] = baseT;
+                requireLineEnd("Unit declaration");
                 continue;
             }
-            Function fn = function();
+            bool isIrq = false, isVol = false, isComp = false, isNA = false, isNP = false, isAs = false, isGh = false;
+            while (true) {
+                if (eat(K::Interrupt)) { isIrq = true; continue; }
+                if (eat(K::Volatile)) { isVol = true; continue; }
+                if (at(K::Id) && (t().text == "Async" || t().text == "async")) { pop(); isAs = true; continue; }
+                if (at(K::Id) && t().text == "Comptime") { pop(); isComp = true; continue; }
+                if (at(K::Id) && t().text == "No_Alloc") { pop(); isNA = true; continue; }
+                if (at(K::Id) && t().text == "No_Panic") { pop(); isNP = true; continue; }
+                if (at(K::Id) && t().text == "Ghost") { pop(); isGh = true; continue; }
+                break;
+            }
+            Function fn = function(isIrq, isVol, isComp, isNA, isNP, isAs, isGh);
             if (fn.typeParams.empty()) {
                 fs.push_back(std::move(fn));
             }
@@ -3269,6 +3806,7 @@ class Parser {
     const std::vector<EnumDecl>& enums() const { return enumDeclarations; }
     const std::vector<RecordDecl>& records() const { return recordDeclarations; }
     const std::unordered_map<std::size_t, std::string>& modules() const { return fileModules; }
+    const std::unordered_set<std::size_t>& formalVerificationModuleSources() const { return formalVerificationSources; }
     const std::unordered_map<std::size_t, std::unordered_set<std::string>>& imports() const { return fileImports; }
     const std::unordered_map<std::size_t, std::unordered_set<std::string>>& uses() const { return fileUses; }
     const std::unordered_map<std::size_t, std::unordered_map<std::string, std::string>>& importAliases() const { return fileImportAliases; }

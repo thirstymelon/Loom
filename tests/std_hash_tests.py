@@ -33,7 +33,7 @@ def compile_and_run(source: str) -> str:
 def test_hash_sha256():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     Digest : Text
@@ -50,7 +50,7 @@ End Main
 def test_hash_md5():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     Digest : Text
@@ -67,7 +67,7 @@ End Main
 def test_hash_sha1():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     Digest : Text
@@ -84,7 +84,7 @@ End Main
 def test_hash_sha512():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     Digest : Text
@@ -101,7 +101,7 @@ End Main
 def test_hash_fnv1a():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     H : Unsigned_64
@@ -117,7 +117,7 @@ End Main
 def test_hmac_sha256():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     Sig : Text
@@ -138,7 +138,7 @@ def test_file_sha256():
     try:
         source = f"""Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     Digest : Text
@@ -157,7 +157,7 @@ End Main
 def test_streaming_hasher():
     source = """Module Main
 Import Hash
-use Hash
+Use Hash
 
 Block Main Declares
     H : Hasher

@@ -131,7 +131,7 @@ Block VectorSum
         Acc : Signed_32 = 0
     Implements
     Slc = Slice(Ptr, Length)
-    Loop Value in Slc
+    Loop Value In Slc
         Acc = Wrapping_Add(Acc, Value)
     End Loop
     Give Acc
@@ -435,7 +435,7 @@ Block Main Declares
     Repeat : Signed_32 = 0
 Implements
     Loop Until Repeat >= 16
-        Loop I in 1..1048576
+        Loop I In 1..1048576
             Values[I] = 16909060
         End Loop
         Repeat = Wrapping_Add(Repeat, 1)
@@ -485,12 +485,12 @@ Block Main Declares
     Output : Signed_32 Array[262144]
     Repeat : Signed_32 = 0
 Implements
-    Loop I in 1..262144
+    Loop I In 1..262144
         Left[I] = I
         Right[I] = 3
     End Loop
     Loop Until Repeat >= 16
-        Loop I in 1..262144
+        Loop I In 1..262144
             Output[I] = Wrapping_Add(Wrapping_Mul(Left[I], Right[I]), 1)
         End Loop
         Repeat = Wrapping_Add(Repeat, 1)

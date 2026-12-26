@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Loom VERSION 1.7.0 LANGUAGES C CXX)
+project(Loom VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,16 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 find_package(LLVM REQUIRED CONFIG)
 message(STATUS "Using LLVM ${LLVM_PACKAGE_VERSION} from ${LLVM_DIR}")
+
+find_path(Z3_INCLUDE_DIR NAMES z3++.h HINTS /opt/homebrew/opt/z3/include /usr/local/opt/z3/include)
+find_library(Z3_LIBRARY NAMES z3 libz3 HINTS /opt/homebrew/opt/z3/lib /usr/local/opt/z3/lib)
+if(Z3_INCLUDE_DIR AND Z3_LIBRARY)
+  message(STATUS "Using Z3 from ${Z3_LIBRARY}")
+  set(LOOM_Z3_ENABLED TRUE)
+else()
+  message(WARNING "Z3 not found; Loom Proof will use interval-only fallback")
+  set(LOOM_Z3_ENABLED FALSE)
+endif()
 
 add_executable(loomc src/main.cpp)
 add_executable(loom src/driver.cpp)
@@ -29,14 +39,24 @@ install(TARGETS loom_rt ARCHIVE DESTINATION lib)
 install(DIRECTORY stdlib/ DESTINATION share/loom/stdlib FILES_MATCHING PATTERN "*.loom")
 target_include_directories(loomc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 add_definitions(${LLVM_DEFINITIONS})
-llvm_map_components_to_libnames(LLVM_LIBS Core Support Target CodeGen MC native aarch64codegen aarch64asmparser aarch64desc aarch64info aarch64utils armcodegen armasmparser armdesc arminfo x86codegen x86asmparser x86desc x86info Passes)
+llvm_map_components_to_libnames(LLVM_LIBS Core Support Target CodeGen MC native aarch64codegen aarch64asmparser aarch64desc aarch64info aarch64utils armcodegen armasmparser armdesc arminfo avrcodegen avrasmparser avrdesc avrinfo x86codegen x86asmparser x86desc x86info Passes)
 target_link_libraries(loomc PRIVATE ${LLVM_LIBS})
+if(LOOM_Z3_ENABLED)
+  target_compile_definitions(loomc PRIVATE LOOM_HAS_Z3=1)
+  target_include_directories(loomc SYSTEM PRIVATE ${Z3_INCLUDE_DIR})
+  target_link_libraries(loomc PRIVATE ${Z3_LIBRARY})
+endif()
 
 # Toolchain-specific compiler targets
 add_executable(loomc-native src/main.cpp)
 target_compile_definitions(loomc-native PRIVATE LOOM_TOOLCHAIN_NATIVE_ONLY)
 target_include_directories(loomc-native SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(loomc-native PRIVATE ${LLVM_LIBS})
+if(LOOM_Z3_ENABLED)
+  target_compile_definitions(loomc-native PRIVATE LOOM_HAS_Z3=1)
+  target_include_directories(loomc-native SYSTEM PRIVATE ${Z3_INCLUDE_DIR})
+  target_link_libraries(loomc-native PRIVATE ${Z3_LIBRARY})
+endif()
 
 
 
@@ -47,6 +67,10 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py $<TARGET_FILE:loomc> ${CMAKE_CURRENT_BINARY_DIR})
   add_test(NAME workspace_cli
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/driver_tests.py $<TARGET_FILE:loom> $<TARGET_FILE:loomc>)
+  add_test(NAME target_capability_profiles
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/target_profile_tests.py $<TARGET_FILE:loomc>)
+  add_test(NAME bsp_common_api_contract
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/bsp_api_contract_tests.py)
   find_program(LOOM_NODE_EXECUTABLE node)
   if(LOOM_NODE_EXECUTABLE)
     add_test(NAME vscode_extension_smoke
@@ -75,6 +99,8 @@ if(BUILD_TESTING)
 
   add_test(NAME aiml_benchmark_suite
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/aiml_benchmark_test.py $<TARGET_FILE:loomc>)
+  add_test(NAME formal_verification_suite
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/formal_verification_tests.py $<TARGET_FILE:loomc>)
   find_program(LOOM_QEMU_AARCH64_EXECUTABLE qemu-system-aarch64)
   if(LOOM_QEMU_AARCH64_EXECUTABLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/native-kernel")
     add_test(NAME native_baremetal_qemu

@@ -15,19 +15,19 @@ Block Base64_Val Takes
     Ch : Unsigned_8
 Produces Signed_32
 Implements
-    If Ch >= 65 And Ch <= 90
+    If Ch >= 65 and Ch <= 90
         Give (Ch - 65) as Signed_32
     End If
-    If Ch >= 97 And Ch <= 122
+    If Ch >= 97 and Ch <= 122
         Give ((Ch - 97) + 26) as Signed_32
     End If
-    If Ch >= 48 And Ch <= 57
+    If Ch >= 48 and Ch <= 57
         Give ((Ch - 48) + 52) as Signed_32
     End If
-    If Ch == 43 Or Ch == 45
+    If Ch == 43 or Ch == 45
         Give 62
     End If
-    If Ch == 47 Or Ch == 95
+    If Ch == 47 or Ch == 95
         Give 63
     End If
     Give -1
@@ -37,13 +37,13 @@ Block Hex_Val Takes
     Ch : Unsigned_8
 Produces Signed_32
 Implements
-    If Ch >= 48 And Ch <= 57
+    If Ch >= 48 and Ch <= 57
         Give (Ch - 48) as Signed_32
     End If
-    If Ch >= 65 And Ch <= 70
+    If Ch >= 65 and Ch <= 70
         Give ((Ch - 65) + 10) as Signed_32
     End If
-    If Ch >= 97 And Ch <= 102
+    If Ch >= 97 and Ch <= 102
         Give ((Ch - 97) + 10) as Signed_32
     End If
     Give -1
@@ -71,15 +71,15 @@ Declares
     I3        : Unsigned_32
 Implements
     Len = Data.Length
-    Loop while I + 2 <= Len
+    Loop While I + 2 <= Len
         B0 = Data[I] as Unsigned_32
         B1 = Data[I + 1] as Unsigned_32
         B2 = Data[I + 2] as Unsigned_32
-        Triple = (B0 LSL 16) | (B1 LSL 8) | B2
-        I0 = ((Triple LSR 18) & 63) + 1
-        I1 = ((Triple LSR 12) & 63) + 1
-        I2 = ((Triple LSR 6) & 63) + 1
-        I3 = (Triple & 63) + 1
+        Triple = (B0 LSL 16) OR (B1 LSL 8) OR B2
+        I0 = ((Triple LSR 18) AND 63) + 1
+        I1 = ((Triple LSR 12) AND 63) + 1
+        I2 = ((Triple LSR 6) AND 63) + 1
+        I3 = (Triple AND 63) + 1
         If UrlSafe
             Out += (Url_Alpha[I0] as Character)
             Out += (Url_Alpha[I1] as Character)
@@ -96,8 +96,8 @@ Implements
     Rem = Len - (I - 1)
     If Rem == 1
         Triple = (Data[I] as Unsigned_32) LSL 16
-        I0 = ((Triple LSR 18) & 63) + 1
-        I1 = ((Triple LSR 12) & 63) + 1
+        I0 = ((Triple LSR 18) AND 63) + 1
+        I1 = ((Triple LSR 12) AND 63) + 1
         If UrlSafe
             Out += (Url_Alpha[I0] as Character)
             Out += (Url_Alpha[I1] as Character)
@@ -110,10 +110,10 @@ Implements
             Out += (61 as Character)
         End If
     Else If Rem == 2
-        Triple = ((Data[I] as Unsigned_32) LSL 16) | ((Data[I + 1] as Unsigned_32) LSL 8)
-        I0 = ((Triple LSR 18) & 63) + 1
-        I1 = ((Triple LSR 12) & 63) + 1
-        I2 = ((Triple LSR 6) & 63) + 1
+        Triple = ((Data[I] as Unsigned_32) LSL 16) OR ((Data[I + 1] as Unsigned_32) LSL 8)
+        I0 = ((Triple LSR 18) AND 63) + 1
+        I1 = ((Triple LSR 12) AND 63) + 1
+        I2 = ((Triple LSR 6) AND 63) + 1
         If UrlSafe
             Out += (Url_Alpha[I0] as Character)
             Out += (Url_Alpha[I1] as Character)
@@ -148,7 +148,7 @@ Implements
     If Txt.Length == 0
         Give Empty_Txt
     End If
-    Loop while I <= Txt.Length
+    Loop While I <= Txt.Length
         Buf.Push(Txt[I])
         I = I + 1
     End Loop
@@ -173,7 +173,7 @@ Implements
     If Txt.Length == 0
         Give Empty_Txt
     End If
-    Loop while I <= Txt.Length
+    Loop While I <= Txt.Length
         Buf.Push(Txt[I])
         I = I + 1
     End Loop
@@ -191,9 +191,9 @@ Declares
     Ch   : Unsigned_8
     V    : Signed_32
 Implements
-    Loop while I <= Txt.Length
+    Loop While I <= Txt.Length
         Ch = Txt[I]
-        If Ch == 61 Or Ch == 32 Or Ch == 10 Or Ch == 13 Or Ch == 9
+        If Ch == 61 or Ch == 32 or Ch == 10 or Ch == 13 or Ch == 9
             I = I + 1
             Skip
         End If
@@ -201,11 +201,11 @@ Implements
         If V < 0
             Give Encoding_Error.Err_Invalid_Base64
         End If
-        Buf = (Buf LSL 6) | (V as Unsigned_32)
+        Buf = (Buf LSL 6) OR (V as Unsigned_32)
         Bits = Bits + 6
         If Bits >= 8
             Bits = Bits - 8
-            Out.Push(((Buf LSR Bits) & 0xFF) as Unsigned_8)
+            Out.Push(((Buf LSR Bits) AND 0xFF) as Unsigned_8)
         End If
         I = I + 1
     End Loop
@@ -235,10 +235,10 @@ Declares
     I         : Unsigned_64 = 1
     B         : Unsigned_8
 Implements
-    Loop while I <= Data.Length
+    Loop While I <= Data.Length
         B = Data[I]
-        Out += (Hex_Alpha[((B LSR 4) & 0x0F) + 1] as Character)
-        Out += (Hex_Alpha[(B & 0x0F) + 1] as Character)
+        Out += (Hex_Alpha[((B LSR 4) AND 0x0F) + 1] as Character)
+        Out += (Hex_Alpha[(B AND 0x0F) + 1] as Character)
         I = I + 1
     End Loop
     Give Out
@@ -256,13 +256,13 @@ Implements
     If (Txt.Length % 2) != 0
         Give Encoding_Error.Err_Invalid_Hex
     End If
-    Loop while I <= Txt.Length
+    Loop While I <= Txt.Length
         Hi = Hex_Val(Txt[I])
         Lo = Hex_Val(Txt[I + 1])
-        If Hi < 0 Or Lo < 0
+        If Hi < 0 or Lo < 0
             Give Encoding_Error.Err_Invalid_Hex
         End If
-        Out.Push((((Hi LSL 4) | Lo) & 0xFF) as Unsigned_8)
+        Out.Push((((Hi LSL 4) OR Lo) AND 0xFF) as Unsigned_8)
         I = I + 2
     End Loop
     Give Out
@@ -272,16 +272,16 @@ Block Is_Unreserved Takes
     Ch : Unsigned_8
 Produces Boolean
 Implements
-    If Ch >= 65 And Ch <= 90
+    If Ch >= 65 and Ch <= 90
         Give True
     End If
-    If Ch >= 97 And Ch <= 122
+    If Ch >= 97 and Ch <= 122
         Give True
     End If
-    If Ch >= 48 And Ch <= 57
+    If Ch >= 48 and Ch <= 57
         Give True
     End If
-    If Ch == 45 Or Ch == 95 Or Ch == 46 Or Ch == 126
+    If Ch == 45 or Ch == 95 or Ch == 46 or Ch == 126
         Give True
     End If
     Give False
@@ -296,14 +296,14 @@ Declares
     I         : Unsigned_64 = 1
     B         : Unsigned_8
 Implements
-    Loop while I <= Txt.Length
+    Loop While I <= Txt.Length
         B = Txt[I]
         If Is_Unreserved(B)
             Out += (B as Character)
         Else
             Out += (37 as Character)
-            Out += (Hex_Alpha[((B LSR 4) & 0x0F) + 1] as Character)
-            Out += (Hex_Alpha[(B & 0x0F) + 1] as Character)
+            Out += (Hex_Alpha[((B LSR 4) AND 0x0F) + 1] as Character)
+            Out += (Hex_Alpha[(B AND 0x0F) + 1] as Character)
         End If
         I = I + 1
     End Loop
@@ -320,7 +320,7 @@ Declares
     Hi  : Signed_32
     Lo  : Signed_32
 Implements
-    Loop while I <= Txt.Length
+    Loop While I <= Txt.Length
         B = Txt[I]
         If B == 43
             Out += (32 as Character)
@@ -331,10 +331,10 @@ Implements
             End If
             Hi = Hex_Val(Txt[I + 1])
             Lo = Hex_Val(Txt[I + 2])
-            If Hi < 0 Or Lo < 0
+            If Hi < 0 or Lo < 0
                 Give Encoding_Error.Err_Invalid_Url
             End If
-            Out += ((((Hi LSL 4) | Lo) & 0xFF) as Character)
+            Out += ((((Hi LSL 4) OR Lo) AND 0xFF) as Character)
             I = I + 3
         Else
             Out += (B as Character)
@@ -361,14 +361,14 @@ Declares
     Param   : Query_Param
 Implements
     Len = Query.Length
-    If Len > 0 And Query[1] == 63
+    If Len > 0 and Query[1] == 63
         I = 2
     End If
-    Loop while I <= Len
+    Loop While I <= Len
         Start = I
         Eq_Pos = 0
-        Loop while I <= Len And Query[I] != 38
-            If Query[I] == 61 And Eq_Pos == 0
+        Loop While I <= Len and Query[I] != 38
+            If Query[I] == 61 and Eq_Pos == 0
                 Eq_Pos = I
             End If
             I = I + 1
@@ -378,23 +378,23 @@ Implements
         Raw_Val = Copy Empty_T
         If Eq_Pos > 0
             K = Start
-            Loop while K < Eq_Pos
+            Loop While K < Eq_Pos
                 Raw_Key += (Query[K] as Character)
                 K = K + 1
             End Loop
             K = Eq_Pos + 1
-            Loop while K <= End_Pos
+            Loop While K <= End_Pos
                 Raw_Val += (Query[K] as Character)
                 K = K + 1
             End Loop
         Else
             K = Start
-            Loop while K <= End_Pos
+            Loop While K <= End_Pos
                 Raw_Key += (Query[K] as Character)
                 K = K + 1
             End Loop
         End If
-        If Raw_Key.Length > 0 Or Raw_Val.Length > 0
+        If Raw_Key.Length > 0 or Raw_Val.Length > 0
             Param.Key = Url_Decode(Raw_Key).On_Error(Ignore)
             Param.Val = Url_Decode(Raw_Val).On_Error(Ignore)
             Out.Push(Move Param)

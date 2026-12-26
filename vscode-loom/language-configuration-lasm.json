@@ -22,12 +22,12 @@
     { "open": "'", "close": "'" }
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:Low_Level\\s+Block\\b.*|Block\\b.*|Registers\\s*$|Implements\\s*$|Loop\\b.*|If\\b.*|Else\\b.*)(?:\\s*(?:#|//).*)?$",
+    "increaseIndentPattern": "^\\s*(?:Low_Level\\s+Block\\b.*|Block\\b.*|Bitfield\\b.*|Vector_Table\\b.*|Repeat\\b.*|(?:Constant|Data|Bss)\\b.*|Registers\\s*$|Preserve\\s*$|Produces\\s*$|Implements\\s*$|Loop\\b.*|If\\b.*|Else\\b.*)(?:\\s*(?:#|//).*)?$",
     "decreaseIndentPattern": "^\\s*(?:End\\b.*|Else\\b.*|Implements\\s*$)(?:\\s*(?:#|//).*)?$"
   },
   "onEnterRules": [
     {
-      "beforeText": "^\\s*(?:Low_Level\\s+Block\\b.*|Block\\b.*|Registers\\s*$|Implements\\s*$|Loop\\b.*|If\\b.*|Else\\b.*)(?:\\s*(?:#|//).*)?$",
+      "beforeText": "^\\s*(?:Low_Level\\s+Block\\b.*|Block\\b.*|Bitfield\\b.*|Vector_Table\\b.*|Repeat\\b.*|(?:Constant|Data|Bss)\\b.*|Registers\\s*$|Preserve\\s*$|Produces\\s*$|Implements\\s*$|Loop\\b.*|If\\b.*|Else\\b.*)(?:\\s*(?:#|//).*)?$",
       "action": {
         "indent": "indent"
       }
@@ -42,7 +42,7 @@
   "folding": {
     "offSide": false,
     "markers": {
-      "start": "^\\s*(?:Low_Level\\s+Block|Block|Registers|Loop|If|#region)\\b",
+      "start": "^\\s*(?:Low_Level\\s+Block|Block|Bitfield|Vector_Table|Repeat|Constant|Data|Bss|Registers|Preserve|Loop|If|#region)\\b",
       "end": "^\\s*(?:End|#endregion)\\b"
     }
   }

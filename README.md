@@ -11,7 +11,7 @@
     <a href="https://github.com/thirstymelon/Loom-Pico">Loom-Pico (RP2040)</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.7.0-6c8cff?style=flat-square" alt="Version 1.7.0" />
+    <img src="https://img.shields.io/badge/version-2.0.0-6c8cff?style=flat-square" alt="Version 2.0.0" />
     <img src="https://img.shields.io/badge/backend-LLVM%2023-38d9a9?style=flat-square" alt="LLVM 23" />
     <img src="https://img.shields.io/badge/targets-macOS%20ARM64%20%7C%20RP2040%20%7C%20x86__64%20%7C%20RISC--V-8b95ad?style=flat-square" alt="Targets" />
     <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License" />
@@ -33,6 +33,7 @@ Browse the live documentation portal at **[https://thirstymelon.github.io/Loom/]
 | [Networking & WSocket](https://thirstymelon.github.io/Loom/networking.html) | TCP/UDP/TLS, WebSockets, HTTP/2, JSON, and cryptography guides |
 | [Loom-LASM Tutorials](https://thirstymelon.github.io/Loom/lasm.html) | Beginner-to-OS tutorials for inline LASM, bitfields, SIMD, and bootloaders |
 | [Language Reference](https://thirstymelon.github.io/Loom/reference.html) | Complete grammar, types, operators, safety rules, and BSP APIs |
+| [Standard Library API](https://thirstymelon.github.io/Loom/api.html) | Source-derived signatures for every standard-library module |
 | [Compiler & Targets](https://thirstymelon.github.io/Loom/internals.html) | Compiler pipeline, safety model, and RP2040 memory map |
 
 ---
@@ -58,7 +59,7 @@ Loom bridges the gap between C and modern high-level languages. It pairs fixed-w
 
 ---
 
-## What's New in v1.7.0
+## What's New in v2.0.0
 
 ### Networking, WebSockets & Auth
 - **RAII Socket Stack** — Handle-based TCP, UDP, TLS, DNS, and non-blocking event polling with automatic resource cleanup.
@@ -75,8 +76,10 @@ Loom bridges the gap between C and modern high-level languages. It pairs fixed-w
 
 ## Installation & Tooling
 
+Build the source-derived standard-library and BSP HTML catalogs from the workspace root with `python3 Loom/scripts/build_reference_sites.py`.
+
 - **macOS Apple Silicon Installers** — Packaged as standalone `.pkg` installers for both Native Desktop and RP2040 Embedded ([Loom-Pico](https://github.com/thirstymelon/Loom-Pico)) toolchains.
-- **VS Code Extension** — Included as `Loom-1.7.0.vsix` with syntax highlighting, snippets, compiler diagnostics, and Language Server Protocol (LSP) support for both `.loom` and `.lasm` files.
+- **VS Code Extension** — Included as `Loom-2.0.0.vsix` with syntax highlighting, snippets, compiler diagnostics, and Language Server Protocol (LSP) support for both `.loom` and `.lasm` files.
 - **Unified CLI** — Manage projects, type-checking, dependency graphs, formatting, documentation, and multi-target builds from the `loom` command-line tool.
 
 ---

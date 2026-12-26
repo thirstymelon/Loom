@@ -18,7 +18,7 @@ Declares
 Implements
     High = Packet[Offset] as Unsigned_32
     Low = Packet[Offset + 1] as Unsigned_32
-    Give (High LSL 8) | Low
+    Give (High LSL 8) OR Low
 End Read_U16
 
 Block Read_U32 Takes
@@ -35,7 +35,7 @@ Implements
     B = Packet[Offset + 1] as Unsigned_32
     C = Packet[Offset + 2] as Unsigned_32
     D = Packet[Offset + 3] as Unsigned_32
-    Give ((A LSL 24) | (B LSL 16)) | ((C LSL 8) | D)
+    Give ((A LSL 24) OR (B LSL 16)) OR ((C LSL 8) OR D)
 End Read_U32
 
 Block Skip_Name Takes
@@ -49,22 +49,22 @@ Declares
     Pointer_Target : Unsigned_32
 Implements
     Position = Offset
-    Loop while (Position <= Packet_Length)
+    Loop While (Position <= Packet_Length)
         Label_Length = Packet[Position] as Unsigned_32
         If Label_Length == 0
             Give Position + 1
         End If
-        If (Label_Length & 192) == 192
+        If (Label_Length AND 192) == 192
             If Position + 1 > Packet_Length
                 Give 0
             End If
-            Pointer_Target = ((Label_Length & 63) LSL 8) | (Packet[Position + 1] as Unsigned_32)
+            Pointer_Target = ((Label_Length AND 63) LSL 8) OR (Packet[Position + 1] as Unsigned_32)
             If (Pointer_Target < 12 or (Pointer_Target as Unsigned_64) >= Packet_Length)
                 Give 0
             End If
             Give Position + 2
         End If
-        If (Label_Length & 192) != 0
+        If (Label_Length AND 192) != 0
             Give 0
         End If
         If (Label_Length > 63 or Position + (Label_Length as Unsigned_64) > Packet_Length)
@@ -107,7 +107,7 @@ Implements
     Output[11] = 0
     Output[12] = 0
     Position = 13
-    Loop while (Host_Position <= Host_Length)
+    Loop While (Host_Position <= Host_Length)
         Character_Value = Host[Host_Position] as Unsigned_32
         If Character_Value < 33 or Character_Value > 126
             Give -1
@@ -122,7 +122,7 @@ Implements
             Output[Position] = Label_Length as Unsigned_8
             Position = Position + 1
             Copy_Position = Label_Start
-            Loop while (Copy_Position < Host_Position)
+            Loop While (Copy_Position < Host_Position)
                 If Position > Capacity
                     Give -1
                 End If
@@ -154,7 +154,7 @@ Implements
         Output[Position] = Label_Length as Unsigned_8
         Position = Position + 1
         Copy_Position = Label_Start
-        Loop while (Copy_Position <= Host_Length)
+        Loop While (Copy_Position <= Host_Length)
             If Position > Capacity
                 Give -1
             End If
@@ -209,11 +209,11 @@ Implements
         Give Result
     End If
     Flags = Read_U16(Packet, 3)
-    If (Flags & 32768) == 0
+    If (Flags AND 32768) == 0
         Give Result
     End If
-    If (Flags & 15) != 0
-        Result.Status = (Flags & 15) as Signed_32
+    If (Flags AND 15) != 0
+        Result.Status = (Flags AND 15) as Signed_32
         Give Result
     End If
     Question_Count = Read_U16(Packet, 5)
@@ -222,7 +222,7 @@ Implements
         Give Result
     End If
     I = 1
-    Loop while (I <= Question_Count)
+    Loop While (I <= Question_Count)
         Next_Position = Skip_Name(Packet, Position, Packet_Length)
         If (Next_Position == 0 or Next_Position + 3 > Packet_Length)
             Give Result
@@ -231,7 +231,7 @@ Implements
         I = I + 1
     End Loop
     I = 1
-    Loop while (I <= Answer_Count)
+    Loop While (I <= Answer_Count)
         Next_Position = Skip_Name(Packet, Position, Packet_Length)
         If (Next_Position == 0 or Next_Position + 9 > Packet_Length)
             Give Result
@@ -245,7 +245,7 @@ Implements
         If (Data_Position > Packet_Length + 1 or (Record_Length as Unsigned_64) > Packet_Length - Data_Position + 1)
             Give Result
         End If
-        If (Record_Type == 1 And Record_Class == 1 And Record_Length == 4)
+        If (Record_Type == 1 and Record_Class == 1 and Record_Length == 4)
             Result.IPv4 = Read_U32(Packet, Data_Position)
             Result.TTL = TTL_Value
             Result.Status = 0
@@ -282,7 +282,7 @@ Implements
     If Random_Length != 2
         Give Result
     End If
-    Query_ID = (((Random_ID[1] as Unsigned_16) LSL 8) | (Random_ID[2] as Unsigned_16))
+    Query_ID = (((Random_ID[1] as Unsigned_16) LSL 8) OR (Random_ID[2] as Unsigned_16))
     Query_Length = Encode_A_Query(Host, Address(Packet[1]), 512, Query_ID)
     If Query_Length < 0
         Give Result

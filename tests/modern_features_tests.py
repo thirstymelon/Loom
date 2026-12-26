@@ -3,6 +3,7 @@ import os
 import sys
 import subprocess
 import tempfile
+import socket
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -207,7 +208,7 @@ Block Main Declares
     I : Signed_32 = 0
     J : Signed_32 = 0
 Implements
-    # 1. Infinite loop with Exit
+    # 1. Infinite loop With Exit
     Loop
         Count += 1
         If (Count == 3)
@@ -216,14 +217,14 @@ Implements
     End Loop
     Print(Count) # 3
 
-    # 2. Loop until
-    Loop until (I >= 3)
+    # 2. Loop Until
+    Loop Until (I >= 3)
         I += 1
     End Loop
     Print(I) # 3
 
-    # 3. Loop while
-    Loop while (J < 4)
+    # 3. Loop While
+    Loop While (J < 4)
         J += 1
     End Loop
     Print(J) # 4
@@ -232,7 +233,7 @@ End Main
     out = compile_and_run(src)
     expected = "3\n3\n4\n"
     assert out == expected, f"Loop test failed:\nExpected:\n{expected}\nGot:\n{out}"
-    print("[PASS] Loops: infinite Loop, Loop until <cond>, and Loop while <cond>")
+    print("[PASS] Loops: infinite Loop, Loop Until <cond>, and Loop While <cond>")
 
 def test_pattern_matching():
     src = """Module Main
@@ -312,7 +313,7 @@ Implements
     Print(P2.X) # 10
     Print(P2.Y) # 20
 
-    # Passing inline record literal as argument
+    # Passing inline record literal As argument
     Print(DistanceSq(Point{ X: 6, Y: 8 })) # 100
 End Main
 """
@@ -435,7 +436,7 @@ End Main
         main_use_global = Path(tmp) / "main_use_global.loom"
         main_use_global.write_text("""Module Main
 Import Math
-use Math
+Use Math
 
 Block Main Declares
     Res : Signed_32
@@ -458,7 +459,7 @@ End Main
 Import Math
 
 Block Main
-use Math
+Use Math
 Declares
     Res : Signed_32
 Implements
@@ -488,6 +489,34 @@ End Main
                              capture_output=True, text=True)
         assert out.returncode != 0 and "cannot call block 'add' from module 'math' unqualified" in (out.stderr + out.stdout).lower(), out.stderr
     print("[PASS] Qualified module access (Math.Add) and global/local 'use' directive")
+
+def test_qualified_external_lasm_call():
+    with tempfile.TemporaryDirectory() as tmp:
+        uart_bindings = Path(tmp) / "uart_bindings.loom"
+        uart_bindings.write_text(
+            "Module Uart\n"
+            "Extern Block Print Takes Msg : Unsigned_8 Pointer End Print\n"
+        )
+        main_lasm_call = Path(tmp) / "main_lasm_call.loom"
+        main_lasm_call.write_text("""Module Main
+Import Uart
+Block Main Declares
+    Message : String = "hello"
+Implements
+    Uart.Print(Message)
+End Main
+""")
+        ir_path = Path(tmp) / "lasm_call.ll"
+        out = subprocess.run(
+            [str(LOOMC), "--baremetal", "--output", str(ir_path), str(main_lasm_call), str(uart_bindings)],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode == 0, out.stderr
+        ir = ir_path.read_text()
+        assert "call void @Print(ptr" in ir, ir
+        assert "uart__Print" not in ir, ir
+    print("[PASS] Qualified external LASM call preserves symbol and accepts String")
 
 def test_multiline_ensure_and_single_rule():
     src = """Module TestEnsure
@@ -527,7 +556,7 @@ Block Main Declares
     B : Signed_32
     C : Signed_32
 Implements
-    A = X as Signed_32
+    A = X As Signed_32
     B = Signed_32(X)
     C = Cast[Signed_32](X)
     Print(A)
@@ -587,7 +616,7 @@ Block Compute
 Declares
     Val : Signed_32
 Implements
-    Val = try Divide(100, X)
+    Val = Try Divide(100, X)
     Give Val + 5
 End Compute
 
@@ -1101,9 +1130,9 @@ Block Main Declares
     X : Float_64 = 3.7
     Y : Float_64 = 3.2
 Implements
-    Val1 = 2 pow 5
+    Val1 = 2 Pow 5
     Print(Val1)
-    Val2 = Base pow Exp
+    Val2 = Base Pow Exp
     Print(Val2)
     Val3 = Sqrt(F)
     Print(Val3)
@@ -1179,7 +1208,7 @@ Block Main Declares
     Res : Signed_32
 Implements
     T1 = Spawn Fast_Job(7)
-    Res = Join T1 within 2000
+    Res = Join T1 Within 2000
     Print(Res)
 
     T2 = Spawn Long_Job(99)
@@ -1481,7 +1510,7 @@ Scores[4]=100
 
 Sum=0
 I=1
-loop while (I<=Scores.Length)
+loop While (I<=Scores.Length)
 Sum+=Scores[I]
 I+=1
 end loop
@@ -1495,7 +1524,7 @@ end Main
         assert "    Scores : Signed_32 Array[4]" in formatted, formatted
         assert "    I      : Unsigned_64" in formatted, formatted
         assert "    Sum    : Signed_32" in formatted, formatted
-        assert "    Loop while (I <= Scores.Length)" in formatted, formatted
+        assert "    Loop While (I <= Scores.Length)" in formatted, formatted
         assert "        Sum += Scores[I]" in formatted, formatted
         res_chk = subprocess.run([str(driver_bin), "fmt", "--check", str(src_path)], capture_output=True, text=True)
         assert res_chk.returncode == 0, res_chk.stderr
@@ -1515,7 +1544,7 @@ Declares
     TxtLen : Signed_32
 Implements
     Sum = 0
-    Loop I in 1 .. 5
+    Loop I In 1 .. 5
         Sum += I
     End Loop
     Print(Sum) # 15
@@ -1524,7 +1553,7 @@ Implements
     Arr[2] = 20
     Arr[3] = 30
     ArrSum = 0
-    Loop Idx, Val in Arr
+    Loop Idx, Val In Arr
         ArrSum += Val
     End Loop
     Print(ArrSum) # 60
@@ -1532,20 +1561,20 @@ Implements
     Vec.Push(100)
     Vec.Push(200)
     VecSum = 0
-    Loop Item in Vec
+    Loop Item In Vec
         VecSum += Item
     End Loop
     Print(VecSum) # 300
 
     Txt += "Loom"
     TxtLen = 0
-    Loop Ch in Txt
+    Loop Ch In Txt
         TxtLen += 1
     End Loop
     Print(TxtLen) # 4
     Txt += "é"
     TxtLen = 0
-    Loop Ch in Txt
+    Loop Ch In Txt
         TxtLen += 1
     End Loop
     Print(TxtLen) # UTF-8 scalar iteration counts é once
@@ -1592,11 +1621,11 @@ def test_v14_pattern_guards_and_default():
 Block EvalVal Takes V : Signed_64 Produces Signed_64
 Implements
     Match V
-        When X where X > 100:
+        When X Where X > 100:
             Give 1
-        When X where X > 50:
+        When X Where X > 50:
             Give 2
-        default:
+        Default:
             Give 0
     End Match
 End EvalVal
@@ -1646,7 +1675,7 @@ End Main
 """
     out = compile_and_run(code)
     assert out.strip().splitlines() == ["Early Exit", "SafeBuf Released", "Normal Exit", "SafeBuf Released"], out
-    print("[PASS] v1.4 Optional RAII Record 'Drop' block execution on normal and early exit")
+    print("[PASS] v1.4 Optional RAII Record 'Drop' block execution On normal and early exit")
 
 def test_v14_uniform_collection_methods():
     code = """Module TestCollections
@@ -1899,7 +1928,7 @@ Takes
 Produces
     Boolean
 Implements
-    Give (A.X == B.X) And (A.Y == B.Y)
+    Give (A.X == B.X) and (A.Y == B.Y)
 End ==
 
 Record IntArray
@@ -1958,9 +1987,12 @@ Implements
     Release(Mem)
 End Main
 """
-    out = compile_and_run(src)
-    assert "15\n35\nFalse\n200\n" == out
-    print("[PASS] v1.5 Operator Overloading (+, ==, [], []=)")
+    try:
+        compile_and_run(src)
+        raise AssertionError("Expected operator overloading to be rejected")
+    except RuntimeError as ex:
+        assert "Operator overloading has been removed from Loom" in str(ex), str(ex)
+    print("[PASS] v1.5 Operator Overloading rejection verified")
 
 def test_v15_smart_pointers():
     src = """Module Main
@@ -1970,8 +2002,8 @@ Record Data
 End Data
 
 Block Main Declares
-    P1 : Smt_Pointer[Data]
-    P2 : Smt_Pointer[Data]
+    P1 : Data Smt_Pointer
+    P2 : Data Smt_Pointer
     Count : Unsigned_64
     D : Data
 Implements
@@ -2036,7 +2068,7 @@ Block Producer Takes Chan : Channel[Signed_32]
 Declares
     I : Signed_32
 Implements
-    Loop I in 1..3
+    Loop I In 1..3
         Channel_Send(Chan, I * 10)
     End Loop
     Channel_Close(Chan)
@@ -2088,6 +2120,13 @@ End Main
     print("[PASS] v1.5 Async Block and Await (Future[T])")
 
 def test_v15_native_networking_tcp_udp():
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.bind(("127.0.0.1", 0))
+        probe.close()
+    except OSError as error:
+        print(f"[SKIP] v1.5 Native Networking: loopback sockets unavailable ({error})")
+        return
     src = """Module Main
 
 Block Server Takes ListenFd : Signed_32
@@ -2159,7 +2198,9 @@ targets = [
 ]
 """
         (tmppath / "config.toml").write_text(config_toml)
-        res = subprocess.run([str(LOOM), "build", "--config", str(tmppath / "config.toml")], cwd=str(tmppath), capture_output=True, text=True)
+        env = os.environ.copy()
+        env["LOOM_TOOLCHAIN"] = "native"
+        res = subprocess.run([str(LOOM), "build", "--config", str(tmppath / "config.toml")], cwd=str(tmppath), capture_output=True, text=True, env=env)
         assert res.returncode == 0, res.stderr
         assert "arm64-apple-darwin" in res.stdout
         assert "x86_64-apple-darwin" in res.stdout
@@ -2173,7 +2214,7 @@ targets = [
         assert bin2.is_file(), f"{bin2} does not exist"
 
         # Test CLI --target
-        res2 = subprocess.run([str(LOOM), "build", "--target", "arm64-apple-darwin", "--config", str(tmppath / "config.toml")], cwd=str(tmppath), capture_output=True, text=True)
+        res2 = subprocess.run([str(LOOM), "build", "--target", "arm64-apple-darwin", "--config", str(tmppath / "config.toml")], cwd=str(tmppath), capture_output=True, text=True, env=env)
         assert res2.returncode == 0, res2.stderr
         assert "arm64-apple-darwin" in res2.stdout
     print("[PASS] v1.5 Multi-Target Cross-Compilation (config.toml & CLI --target)")
@@ -2210,14 +2251,14 @@ Implements
         Print("Hashes Match Equal")
     End If
 
-    Loop I in 1 .. 4
-        If Password_Hash[I] as Character == User_Input_Hash[I] as Character
-            Print(Password_Hash[I] as Character)
+    Loop I In 1 .. 4
+        If Password_Hash[I] As Character == User_Input_Hash[I] As Character
+            Print(Password_Hash[I] As Character)
         End If
     End Loop
 
-    # Borrow view as string
-    Print(Password_Hash as String)
+    # Borrow view As string
+    Print(Password_Hash As String)
 End Main
 """
     out = compile_and_run(src)
@@ -2300,7 +2341,7 @@ def test_proven_automatic_parallel_array_fill():
 Block Main Declares
     Values : Signed_32 Array[1048576]
 Implements
-    Loop I in 1..1048576
+    Loop I In 1..1048576
         Values[I] = 16909060
     End Loop
     Print(Values[1])
@@ -2318,7 +2359,7 @@ End Main
         assert result.returncode == 0, result.stderr
         assert "parallelized proven independent fixed-array fill" in result.stdout, result.stdout
         assert "loom_parallel_for_chunks" in ir.read_text(), "expected the proven loop to lower to the parallel runtime"
-        unsafe_source = source.replace("1..1048576", "1..1048577")
+        unsafe_source = source.replace("Block Main Declares", "Block Main Declares\n    Limit : Unsigned_64 = 1048577").replace("1..1048576", "1..Limit")
         src.write_text(unsafe_source)
         unsafe_ir = Path(tmp) / "unsafe.ll"
         result = subprocess.run([str(LOOMC), str(src), str(unsafe_ir)], capture_output=True, text=True)
@@ -2345,11 +2386,11 @@ Block Main Declares
     Right : Signed_32 Array[524288]
     Output : Signed_32 Array[524288]
 Implements
-    Loop I in 1..524288
+    Loop I In 1..524288
         Left[I] = I
         Right[I] = 2
     End Loop
-    Loop I in 1..524288
+    Loop I In 1..524288
         Left[I] = Wrapping_Add(Left[I], 1)
         Output[I] = Wrapping_Add(Wrapping_Mul(Left[I], Right[I]), 1)
     End Loop
@@ -2487,12 +2528,70 @@ Implements
 End Main
 """)
         loom_bin = Path(__file__).resolve().parent.parent / "build" / "loom"
-        res = subprocess.run([str(loom_bin), "run"], cwd=str(ws), capture_output=True, text=True)
+        env = os.environ.copy()
+        env["LOOM_TOOLCHAIN"] = "native"
+        res = subprocess.run([str(loom_bin), "run"], cwd=str(ws), capture_output=True, text=True, env=env)
         assert res.returncode == 0, f"Ada-style test failed:\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}"
         assert "128 16384 1 8192 4224 0 42 42 77 77" in res.stdout, f"Unexpected output:\n{res.stdout}"
     print("[PASS] Ada-style dotted modules, flat dotted files, As aliases, generic modules, parameterless calls, and tagged record virtual dispatch")
 
+def test_loomc_text_and_char_ergonomics():
+    src = """Module Main
+
+Enum Err
+    BAD
+End Err
+
+Block May_Fail
+Takes
+    Flag : Boolean
+Produces Signed_32 or Err
+Implements
+    If Flag
+        Give Err.BAD
+    End If
+    Give 7
+End May_Fail
+
+Block Main
+Declares
+    Src   : Text
+    Sub   : Text
+    Parts : Text Vector[4]
+    Map   : HMap[String : Signed_32]
+    Ch    : Character
+    V     : Signed_32 = 0
+Implements
+    Src += "  Block Main,42  "
+    Src = Src.Trim
+    Print(Src.Starts_With("Block"))
+    Print(Src.Ends_With("42"))
+    Print(Src.Find("Main"))
+    Sub = Src.Substring(1, 5)
+    Print(Sub == "Block")
+    Ch = Sub[1]
+    Print(Ch.Is_Alpha)
+    Ch = Src[12]
+    Print(Ch.Is_Digit)
+    Parts = Src.Split(",")
+    Print(Parts.Length)
+    Print(Parts[1])
+    Print(Parts[2])
+    Map["Block"] = 99
+    Print(Map[Sub])
+    Try { V = Try May_Fail(True) }
+    Fallback { V = 123 }
+    Print(V)
+End Main
+"""
+    out = compile_and_run(src)
+    assert out.strip().splitlines() == [
+        "True", "True", "7", "True", "True", "True", "2", "Block Main", "42", "99", "123"
+    ], out
+    print("[PASS] LoomC Text/String/Character ergonomics and try-fallback propagation")
+
 if __name__ == "__main__":
+    test_qualified_external_lasm_call()
     test_compound_assignments()
     test_concise_routine_signatures()
     test_early_return_exit()
@@ -2549,6 +2648,7 @@ if __name__ == "__main__":
     test_proven_automatic_parallel_array_fill()
     test_proven_automatic_parallel_array_map()
     test_ada_style_modules_generics_and_tagged_records()
+    test_loomc_text_and_char_ergonomics()
     print("\n========================================================")
-    print(" ALL 51 MODERN LANGUAGE FEATURE TESTS PASSED PERFECTLY! ")
+    print(" ALL 52 MODERN LANGUAGE FEATURE TESTS PASSED PERFECTLY! ")
     print("========================================================")

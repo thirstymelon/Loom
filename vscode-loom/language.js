@@ -2,7 +2,10 @@
 
 // Loom-aware tokenizer and lightweight declaration index for editor features.
 // Semantic type validity always comes from loomc; this module never guesses it.
-const { KEYWORDS, BUILTIN_TYPES, TYPE_ALIASES, tokenize } = require('./lexer');
+const {
+  KEYWORDS, BUILTIN_TYPES, BUILTIN_FUNCTIONS, BUILTIN_MODULES, LASM_KEYWORDS, LASM_TYPES, LASM_REGISTERS,
+  TYPE_ALIASES, tokenize
+} = require('./lexer');
 
 function analyze(text, uri = '') {
   const tokens = tokenize(text);
@@ -47,6 +50,10 @@ function analyze(text, uri = '') {
     let value = tokens[i].value;
     const begin = i;
     i++;
+    while (tokens[i]?.value === '.' && isId(tokens[i + 1])) {
+      value += `.${tokens[i + 1].value}`;
+      i += 2;
+    }
     if ((value === 'Pointer' || value === 'Block_Pointer') && tokens[i]?.value === '[') {
       const inner = tokens[i + 1]?.value || '';
       i++;
@@ -100,7 +107,7 @@ function analyze(text, uri = '') {
         } while (i < tokens.length && depth > 0);
       }
     }
-    if (!BUILTIN_TYPES.has(tokens[begin].value) && !typeNames.has(tokens[begin].value)) return null;
+    if (!value.includes('.') && !BUILTIN_TYPES.has(tokens[begin].value) && !typeNames.has(tokens[begin].value)) return null;
     return { type: value, next: i };
   }
 
@@ -167,4 +174,7 @@ function currentBlock(index, offset) {
   return index.blocks.filter(b => b.start <= offset && offset <= b.end).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]?.name || '';
 }
 
-module.exports = { KEYWORDS, BUILTIN_TYPES, TYPE_ALIASES, tokenize, analyze, symbolAt, currentBlock };
+module.exports = {
+  KEYWORDS, BUILTIN_TYPES, BUILTIN_FUNCTIONS, BUILTIN_MODULES, LASM_KEYWORDS, LASM_TYPES, LASM_REGISTERS,
+  TYPE_ALIASES, tokenize, analyze, symbolAt, currentBlock
+};

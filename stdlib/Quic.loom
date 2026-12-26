@@ -2,7 +2,6 @@ Module Quic
 Import Net
 Import NetAsync
 Import Hpack
-use Hpack
 
 Record Quic_Packet
     Header_Byte : Unsigned_8
@@ -132,7 +131,7 @@ Declares
 Implements
     Recvd = Udp_Receive_Buffer(Fd, Address(Arr[1]), 4096)
     If Recvd > 0
-        Loop while (I <= (Recvd as Unsigned_64))
+        Loop While (I <= (Recvd as Unsigned_64))
             Out += (Arr[I] as Signed_32) as Character
             I = I + 1
         End Loop
@@ -180,7 +179,7 @@ Implements
     Keys_Str = Quic_Initial_Keys(Dcid_Hex)
 
     # Parse key:iv:hp
-    Loop while (I <= Keys_Str.Length)
+    Loop While (I <= Keys_Str.Length)
         C = Keys_Str[I] as Unsigned_32
         If C == 58 # ':'
             If Colon1 == 0
@@ -192,7 +191,7 @@ Implements
         I = I + 1
     End Loop
 
-    If Colon1 > 1 And Colon2 > Colon1
+    If Colon1 > 1 and Colon2 > Colon1
         Conn.Client_Key += Keys_Str[1 .. Colon1 - 1]
         Conn.Client_Iv += Keys_Str[Colon1 + 1 .. Colon2 - 1]
         Conn.Client_Hp += Keys_Str[Colon2 + 1 .. Keys_Str.Length]
@@ -242,7 +241,7 @@ Declares
     Sent : Signed_64
     Pkt_Num : Unsigned_64
 Implements
-    If Not Conn.Is_Connected
+    If not Conn.Is_Connected
         Give -1
     End If
 
@@ -285,7 +284,7 @@ Declares
     F_Stream : Unsigned_64
     F_Len : Unsigned_64
 Implements
-    If Not Conn.Is_Connected
+    If not Conn.Is_Connected
         Give Out
     End If
 
@@ -303,7 +302,7 @@ Implements
             F_Stream = Di.Value
             Di = Varint_Decode(Buf, Di.Next_Pos)
             F_Len = Di.Value
-            If Di.Next_Pos + F_Len - 1 <= Buf.Length And F_Stream == Stream_Id
+            If Di.Next_Pos + F_Len - 1 <= Buf.Length and F_Stream == Stream_Id
                 Out += Buf[Di.Next_Pos .. Di.Next_Pos + F_Len - 1]
             End If
         End If

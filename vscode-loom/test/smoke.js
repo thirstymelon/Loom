@@ -10,6 +10,7 @@ const treeProviders = new Map();
 const lspCalls = [];
 const lspNotifications = [];
 const clientEvents = new Map();
+let quickPickOptions;
 let openedFinding;
 class FakeLanguageClient {
   constructor() { this.state = 'running'; }
@@ -21,7 +22,7 @@ class FakeLanguageClient {
     lspCalls.push({ method, params });
     const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 6 } };
     const location = { uri: 'file:///tmp/provider.loom', range };
-    if (method === 'textDocument/completion') return Promise.resolve({ items: [{ label: 'FromLsp', kind: 6 }] });
+    if (method === 'textDocument/completion') return Promise.resolve({ items: [{ label: params.textDocument.uri.endsWith('.lasm') ? 'XMM15' : 'FromLsp', kind: 6 }] });
     if (method === 'textDocument/documentSymbol') return Promise.resolve([{ name: 'FromLsp', kind: 12, range, selectionRange: range }]);
     if (method === 'textDocument/hover') return Promise.resolve({ contents: { kind: 'markdown', value: 'LSP hover' }, range });
     if (method === 'textDocument/definition') return Promise.resolve(location);
@@ -31,8 +32,9 @@ class FakeLanguageClient {
     if (method === 'workspace/symbol') return Promise.resolve([{ name: 'FromLsp', kind: 12, location }]);
     if (method === 'textDocument/semanticTokens/full') return Promise.resolve({ data: [1, 2, 4, 3, 1] });
     if (method === 'textDocument/signatureHelp') return Promise.resolve({ signatures: [{ label: 'FromLsp(A : Signed_32)', parameters: [{ label: 'A : Signed_32' }] }], activeSignature: 0, activeParameter: 0 });
-    if (method === 'textDocument/codeAction') return Promise.resolve([{ title: 'LSP action', kind: 'quickfix' }]);
+    if (method === 'textDocument/codeAction') return Promise.resolve([{ title: 'LSP action', kind: 'quickfix', isPreferred: true, edit: { changes: { 'file:///tmp/provider.loom': [{ range, newText: 'fixed' }] } } }]);
     if (method === 'textDocument/documentHighlight') return Promise.resolve([{ range, kind: 1 }]);
+    if (method === 'loom/safetyReport') return Promise.resolve({ schemaVersion: 1, assurance: 'heuristic-review-cues', complete: true, sourceCount: 1, categories: [{ id: 'arithmetic', label: 'Arithmetic', count: 1 }], findings: [{ category: 'arithmetic', status: 'possible', title: 'Possible overflow', message: 'Review range.', file: '/tmp/provider.loom', range, excerpt: 'A + B' }], scanErrors: [] });
     return Promise.resolve(null);
   }
 }
@@ -62,7 +64,7 @@ const vscode = {
   SnippetString: class SnippetString { constructor(value) { this.value = value; } },
   DocumentSymbol: class DocumentSymbol { constructor(...args) { this.args = args; } },
   DocumentHighlight: class DocumentHighlight { constructor(range, kind) { Object.assign(this, { range, kind }); } },
-  Uri: { parse: value => ({ toString: () => value, fsPath: value.replace('file://', '') }) },
+  Uri: { parse: value => ({ toString: () => value, fsPath: value.replace('file://', '') }), file: value => ({ fsPath: value, toString: () => `file://${value}` }) },
   TextEdit: { replace: (...args) => ({ args }) },
   languages: {
     createDiagnosticCollection: () => ({ set: (uri, items) => storedDiagnostics.set(uri.toString(), items), get: uri => storedDiagnostics.get(uri.toString()), delete: uri => storedDiagnostics.delete(uri.toString()), clear: () => storedDiagnostics.clear(), dispose() {} }),
@@ -85,13 +87,14 @@ const vscode = {
     createStatusBarItem: () => ({ show() {}, dispose() {} }),
     showErrorMessage() {}, showInformationMessage() {},
     showOpenDialog: async () => undefined,
-    showQuickPick: async () => undefined,
+    showQuickPick: async items => { quickPickOptions = items; return undefined; },
+    createWebviewPanel: () => ({ webview: { cspSource: 'vscode-resource:', html: '', postMessage: async value => { webviewMessages.push(value); }, onDidReceiveMessage: callback => { webviewMessageHandler = callback; return event(); } } }),
     registerTreeDataProvider: (id, provider) => { treeProviders.set(id, provider); return event(); },
     openTextDocument: async uri => ({ uri }),
     showTextDocument: async document => { openedFinding = { document, editor: { revealRange() {}, selection: undefined } }; return openedFinding.editor; }
   },
   workspace: {
-    workspaceFolders: [], textDocuments: [],
+    workspaceFolders: [{ uri: { fsPath: '/tmp/provider', toString: () => 'file:///tmp/provider' } }], textDocuments: [],
     openTextDocument: async uri => ({ uri }),
     getConfiguration: () => ({ get: (_key, fallback) => fallback, update: async () => {} }),
     onDidOpenTextDocument: event, onDidChangeTextDocument: event,
@@ -101,6 +104,9 @@ const vscode = {
   TextEditorRevealType: { InCenterIfOutsideViewport: 1 },
   commands: { registerCommand: (name, handler) => { commands.set(name, handler); return event(); }, executeCommand: async () => {} }
 };
+
+let webviewMessageHandler;
+const webviewMessages = [];
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -131,19 +137,41 @@ assert.equal(typeParsed[0].code, 'E1001');
 
 const context = { subscriptions: [], extensionPath: path.resolve(__dirname, '..') };
 extension.activate(context);
-for (const command of ['loom.checkFile', 'loom.build', 'loom.clean', 'loom.run', 'loom.test', 'loom.fetch', 'loom.showOutput', 'loom.restartLanguageServer', 'loom.refreshWorkspaceIndex'])
+for (const command of ['loom.checkFile', 'loom.build', 'loom.safetyReport', 'loom.clean', 'loom.run', 'loom.test', 'loom.fetch', 'loom.newProject', 'loom.setLasmCompilerPath', 'loom.showOutput', 'loom.restartLanguageServer', 'loom.refreshWorkspaceIndex'])
   assert.ok(commands.has(command), `missing command registration: ${command}`);
 for (const provider of ['completion','documentSymbols','hover','definition','references','rename','workspaceSymbols','signature','codeActions','semanticTokens','highlights']) assert.ok(providers.has(provider), `missing provider: ${provider}`);
 
 const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-assert.equal(packageJson.version, '1.7.0');
+assert.equal(packageJson.version, '2.0.0');
 assert.equal(packageJson.contributes.configurationDefaults['[loom]']['editor.semanticHighlighting.enabled'], true);
 assert.ok(packageJson.contributes.semanticTokenScopes.some(entry => entry.language === 'loom' && entry.scopes.keyword[0] === 'keyword.control.loom'));
 assert.ok(packageJson.contributes.languages[0].extensions.includes('.loom'));
 assert.equal(packageJson.contributes.languages[0].icon.light, './icons/Loom_Logo.png');
 async function testProvidersAndAuditLifecycle() {
+await commands.get('loom.safetyReport')();
+await webviewMessageHandler({ type: 'refresh' });
+assert.ok(lspCalls.some(call => call.method === 'loom/safetyReport'), 'safety report must request workspace analysis through LSP');
+assert.ok(webviewMessages.some(message => message.type === 'report'), 'safety report must populate its interactive webview');
+assert.match(webviewMessages.find(message => message.type === 'report').report.assurance, /heuristic/);
+await webviewMessageHandler({ type: 'open', file: '/tmp/provider.loom', range: { start: { line: 1, character: 2 }, end: { line: 1, character: 6 } } });
+assert.equal(openedFinding.document.uri.fsPath, '/tmp/provider.loom', 'finding navigation must open the correct source file');
+await commands.get('loom.switchToolchain')();
+assert.ok(quickPickOptions.includes('esp32'), 'toolchain picker must include ESP32');
 const text = 'Block Twice Takes\n A : Signed_32\nProduces Signed_32\nDeclares\n P : Signed_32 Pointer\nImplements\n P = Address(A)\n Give A + A + Deref(P)\nEnd Twice\nBlock Run Implements\n X : Signed_32 = Twice(1)\nEnd Run\n';
 const uri = { fsPath: '/tmp/provider.loom', toString: () => 'file:///tmp/provider.loom' };
+const importText = 'Import ';
+const importDocument = {
+  uri, fileName: uri.fsPath, languageId: 'loom', version: 1, isUntitled: false,
+  lineCount: 1, getText: () => importText,
+  offsetAt(position) { return position.character; },
+  lineAt() { return { text: importText }; }
+};
+const importItems = await providers.get('completion').provideCompletionItems(importDocument, { line: 0, character: importText.length });
+assert.ok(importItems.some(item => item.label === 'Wifi'), 'ESP32 SDK modules should complete after Import');
+const lasmDocument = { ...importDocument, uri: { fsPath: '/tmp/provider.lasm', toString: () => 'file:///tmp/provider.lasm' }, languageId: 'lasm', getText: () => '' };
+const lasmItems = await providers.get('completion').provideCompletionItems(lasmDocument, { line: 0, character: 0 });
+assert.ok(lasmItems.some(item => item.label === 'XMM15'), 'LASM completion should include x86 SIMD registers');
+assert.ok(!lasmItems.some(item => item.label === 'Unsafe'), 'Loom-only keywords should not be suggested in LASM');
 const document = {
   uri, fileName: uri.fsPath, languageId: 'loom', version: 1, isUntitled: false,
   lineCount: text.split('\n').length,
@@ -165,7 +193,11 @@ assert.equal((await providers.get('documentSymbols').provideDocumentSymbols(docu
 assert.ok((await providers.get('semanticTokens').provideDocumentSemanticTokens(document)).length > 0);
 assert.equal((await providers.get('workspaceSymbols').provideWorkspaceSymbols('From'))[0].name, 'FromLsp');
 assert.equal((await providers.get('highlights').provideDocumentHighlights(document, callPosition)).length, 1);
-assert.equal(lspCalls.length, 10, 'language features must query the LSP');
+assert.equal(lspCalls.length, 13, 'language features, the safety report, and language-specific completions must query the LSP');
+const codeAction = (await providers.get('codeActions').provideCodeActions(document, { start: { line: 2, character: 0 }, end: { line: 2, character: 4 } }, { diagnostics: [] }))[0];
+assert.equal(codeAction.title, 'LSP action');
+assert.equal(codeAction.isPreferred, true);
+assert.equal(codeAction.edit.edits.length, 1, 'LSP code action edits must be converted to VS Code WorkspaceEdits');
 
 // The built-in fallback formatter must keep Ensure bodies nested even when
 // the workspace tool is unavailable (the test URI is not a file URI).
@@ -181,6 +213,38 @@ const formatEdits = await providers.get('format').provideDocumentFormattingEdits
 const formattedLines = formatEdits.map(edit => edit.args[1]);
 assert.ok(formattedLines.includes('            Write("x")'), 'Ensure body must be indented');
 assert.ok(formattedLines.includes('        }'), 'closing brace must align with Ensure');
+
+const safetyText = 'Block Safe\nImplements\nUnsafe\nValue = 1\nEnd Unsafe\nLock\nValue = 2\nEnd Lock\nPrint()\nEnd Safe\n';
+const safetyDoc = {
+  uri: { scheme: 'untitled', fsPath: '/tmp/safety.loom', toString: () => 'untitled:safety.loom' },
+  fileName: '/tmp/safety.loom', languageId: 'loom', version: 1, isUntitled: true,
+  lineCount: safetyText.split('\n').length,
+  getText: () => safetyText,
+  lineAt(line) { const value = safetyText.split('\n')[line] || ''; return { text: value, isEmpty: !value, range: { start: { line, character: 0 }, end: { line, character: value.length } } }; }
+};
+const safetyEdits = await providers.get('format').provideDocumentFormattingEdits(safetyDoc, { insertSpaces: true });
+const formattedSafety = safetyEdits.map(edit => edit.args[1]);
+assert.ok(formattedSafety.includes('        Unsafe'), 'Unsafe should indent inside its block');
+assert.ok(formattedSafety.includes('            Value = 1'), 'Unsafe body should be indented one additional level');
+assert.ok(formattedSafety.includes('        End Unsafe'), 'End Unsafe should not terminate the enclosing block');
+assert.ok(formattedSafety.includes('            Value = 2'), 'Lock body should be indented one additional level');
+assert.ok(formattedSafety.includes('        Print()'), 'formatting should continue inside the block after End Lock');
+
+const genericModuleText = 'Generic Module Core[T]\nImport Base\nBlock Identity Implements\nGive 1\nEnd Identity\nEnd Module Core\nBlock Outside Implements\nGive 1\nEnd Outside\n';
+const genericModuleDoc = {
+  uri: { scheme: 'untitled', fsPath: '/tmp/generic-module.loom', toString: () => 'untitled:generic-module.loom' },
+  fileName: '/tmp/generic-module.loom', languageId: 'loom', version: 1, isUntitled: true,
+  lineCount: genericModuleText.split('\n').length,
+  getText: () => genericModuleText,
+  lineAt(line) { const value = genericModuleText.split('\n')[line] || ''; return { text: value, isEmpty: !value, range: { start: { line, character: 0 }, end: { line, character: value.length } } }; }
+};
+const genericModuleEdits = await providers.get('format').provideDocumentFormattingEdits(genericModuleDoc, { insertSpaces: true });
+const formattedGenericModule = genericModuleEdits.map(edit => edit.args[1]);
+assert.ok(formattedGenericModule.includes('    Import Base'), 'Generic Module contents should be indented');
+assert.ok(formattedGenericModule.includes('    End Identity'), 'ending a nested block should preserve Generic Module indentation');
+assert.ok(!formattedGenericModule.includes('    Block Outside Implements'), 'End Module should return to file scope');
+assert.ok(!formattedGenericModule.includes('    End Module Core'), 'End Module should return to file scope');
+
 const findingRange = { start: { line: 4, character: 2 }, end: { line: 4, character: 7 } };
 for (const handler of clientEvents.get('notification') || []) handler('textDocument/publishDiagnostics', { uri: 'file:///tmp/provider.loom', diagnostics: [{ range: findingRange, severity: 1, code: 'E1001', source: 'Loom', message: 'Syntax error' }] });
 assert.ok(storedDiagnostics.get('file:///tmp/provider.loom')?.length > 0, 'compiler diagnostics should be published to editor');

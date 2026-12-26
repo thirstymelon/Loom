@@ -12,6 +12,7 @@ loomc = pathlib.Path(sys.argv[2]).resolve()
 def run(args, cwd, check=True):
     env = os.environ.copy()
     env["HOME"] = str(test_home)
+    env["LOOM_TOOLCHAIN"] = "native"
     env["LOOM_SDK_PATH"] = str(pathlib.Path(__file__).resolve().parent.parent / "sdk")
     test_home.mkdir(parents=True, exist_ok=True)
     result = subprocess.run([str(loom), *args], cwd=cwd, text=True, capture_output=True, env=env)
@@ -28,6 +29,55 @@ with tempfile.TemporaryDirectory(prefix="loom-cli-suite-") as tmp:
     (tc_nat / "bin" / "loomc").symlink_to(loomc)
     (tc_nat / "toolchain.toml").write_text('name = "native"\nkind = "native"\nversion = "1.7.0"\ndescription = "Loom Native Desktop Toolchain"\n')
 
+    # SDK stdlib modules can live in sdk/std as well as a directory named stdlib.
+    sdk = parent / "sdk"
+    sdk_std = sdk / "std"
+    sdk_std.mkdir(parents=True)
+    (sdk_std / "Net.loom").write_text("Module Net\nRecord Marker\n    Value : Signed_32\nEnd Marker\n")
+    legacy_std = parent / "legacy" / "stdlib"
+    legacy_std.mkdir(parents=True)
+    (legacy_std / "Net.loom").write_text("Module Net\n")
+    stdlib_main = parent / "stdlib_main.loom"
+    stdlib_main.write_text("""Module Main
+Block Main Declares
+    Value : Net.Marker
+Implements
+    Value.Value = 42
+End Main
+""")
+    stdlib_check = subprocess.run(
+        [
+            str(loomc),
+            "--check",
+            "--sdk",
+            str(sdk),
+            "-I",
+            str(sdk_std),
+            "-I",
+            str(sdk),
+            "-I",
+            str(legacy_std),
+            str(stdlib_main),
+        ],
+        text=True,
+        capture_output=True,
+    )
+    assert stdlib_check.returncode == 0, stdlib_check.stderr
+
+    imported_module = parent / "hardware_bindings.loom"
+    imported_module.write_text("Module Hardware\nExtern Block Ping\nEnd Ping\n")
+    imported_main = parent / "imported_module_main.loom"
+    imported_main.write_text(
+        "Module Main\nImport Hardware\nUse Hardware\n"
+        "Block Main\nImplements\n    Ping()\nEnd Main\n"
+    )
+    imported_check = subprocess.run(
+        [str(loomc), "--check", str(imported_main), str(imported_module)],
+        text=True,
+        capture_output=True,
+    )
+    assert imported_check.returncode == 0, imported_check.stderr
+
     run(["new", "hello"], parent)
     project = parent / "hello"
     assert (project / "config.toml").exists()
@@ -39,10 +89,10 @@ with tempfile.TemporaryDirectory(prefix="loom-cli-suite-") as tmp:
     assert "project.o" not in one_file_graph and "Native Build" not in one_file_graph
     run(["graph", "--config", "config.toml"], project)
     assert (project / "loom-deps.mmd").read_text() == one_file_graph
-    (project / "src/main.loom").write_text('Module Main\nImport Math\nImport IO\nuse Math\nuse IO\n\nBlock Main Declares\n    Answer : Signed_32\nImplements\n    Answer = Helper(41)\n    Answer = Identity(Answer)\n    Log()\n    Print_Line("Hello from Loom!")\n    Print_Line("")\nEnd Main\n')
+    (project / "src/main.loom").write_text('Module Main\nImport Math\nImport IO\nUse Math\nUse IO\n\nBlock Main Declares\n    Answer : Signed_32\nImplements\n    Answer = Helper(41)\n    Answer = Identity(Answer)\n    Log()\n    Print_Line("Hello from Loom!")\n    Print_Line("")\nEnd Main\n')
 
     (project / "src/math.loom").write_text("Module Math\n\nBlock Helper Takes\n    Value : Signed_32\nProduces Signed_32\nImplements\n    Give Value + 1\nEnd Helper\n")
-    (project / "src/io helper.loom").write_text("Module IO\nImport Math\nuse Math\n\nBlock Identity Takes\n    Value : Signed_32\nProduces Signed_32\nImplements\n    Give Helper(Value)\nEnd Identity\nBlock Log Implements\nEnd Log\n")
+    (project / "src/io helper.loom").write_text("Module IO\nImport Math\nUse Math\n\nBlock Identity Takes\n    Value : Signed_32\nProduces Signed_32\nImplements\n    Give Helper(Value)\nEnd Identity\nBlock Log Implements\nEnd Log\n")
     config = (project / "config.toml").read_text().replace('clang = "clang"', f'clang = "{__import__("shutil").which("clang")}"')
     (project / "config.toml").write_text(config)
     (project / "config.toml").write_text(config.replace('target-dir = "target"', 'target-dir = "artifacts/build"').replace('executable = "hello"', 'executable = "app"'))
@@ -84,7 +134,7 @@ with tempfile.TemporaryDirectory(prefix="loom-cli-suite-") as tmp:
     # Verify that missing Import triggers compilation failure
     (project / "src/main.loom").write_text('Module Main\n\nBlock Main Implements\n    Helper(1)\nEnd Main\n')
     fail_res = run(["build"], project, check=False)
-    assert fail_res.returncode != 0 and "without 'Import Math'" in (fail_res.stderr + fail_res.stdout), fail_res.stderr + fail_res.stdout
+    assert fail_res.returncode != 0 and "Cannot call block 'Helper' from module 'Math' unqualified" in (fail_res.stderr + fail_res.stdout), fail_res.stderr + fail_res.stdout
 
     (project / "src/main.loom").write_text('''Module Main
 
@@ -186,7 +236,7 @@ End Add
                 "42\n"
                 "120\n\n"
                 "2. Structured Records, Record Returns & Pointers:\n"
-                "Telemetry{Reading_Id: 101, Mode: 2, Position: Vector3{X: 12.5, Y: 48.2, Z: 3500}, Speed: 240, Active: True, Tag: Telemetry: Nominal}\n"
+                "Feature_Tour.Telemetry{Reading_Id: 101, Mode: 2, Position: Feature_Tour.Vector3{X: 12.5, Y: 48.2, Z: 3500}, Speed: 240, Active: True, Tag: Telemetry: Nominal}\n"
                 "2\n"
                 "240\n\n"
                 "3. Multi-branch Conditionals (Else If):\n"

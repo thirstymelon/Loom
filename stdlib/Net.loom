@@ -13,7 +13,7 @@ Declares
     Length : Unsigned_64
 Implements
     Length = Data.Length
-    Loop while (Offset <= Length)
+    Loop While (Offset <= Length)
         Sent = Tcp_Send_At(Connection, Data, Offset)
         If Sent <= 0
             Give -1
@@ -33,7 +33,7 @@ Declares
     Remaining : Unsigned_64
 Implements
     Remaining = Byte_Count
-    Loop while (Remaining > 0)
+    Loop While (Remaining > 0)
         Chunk = Tcp_Receive(Connection, Remaining)
         If Chunk.Length == 0
             Give Result
@@ -119,7 +119,7 @@ Declares
     Events : Signed_32
 Implements
     Events = Socket_Wait(Connection, 1, Timeout_Milliseconds)
-    Give (Events & 1) != 0
+    Give (Events AND 1) != 0
 End Tcp_Wait_Readable
 
 Block Tcp_Wait_Writable Takes
@@ -130,7 +130,7 @@ Declares
     Events : Signed_32
 Implements
     Events = Socket_Wait(Connection, 2, Timeout_Milliseconds)
-    Give (Events & 2) != 0
+    Give (Events AND 2) != 0
 End Tcp_Wait_Writable
 
 Enum Net_Error : Signed_32
@@ -209,7 +209,7 @@ Tagged Record Tcp_Stream
     Fd      : Signed_32
     Is_Open : Boolean
 Drop
-    If Is_Open And Fd >= 0
+    If Is_Open and Fd >= 0
         _ = Tcp_Close(Fd)
         Is_Open = False
         Fd = -1
@@ -258,7 +258,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Tcp_Send(This.Fd, Data)
@@ -275,7 +275,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Tcp_Send_All(This.Fd, Data)
@@ -292,7 +292,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Tcp_Send_Slice(This.Fd, Buf)
@@ -309,7 +309,7 @@ Produces Text or Net_Error
 Declares
     Buf : Text
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Buf = Tcp_Receive(This.Fd, Max_Bytes)
@@ -323,7 +323,7 @@ Produces Text or Net_Error
 Declares
     Buf : Text
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Buf = Tcp_Receive_Exactly(This.Fd, Byte_Count)
@@ -337,7 +337,7 @@ Produces Signed_32 or Net_Error
 Declares
     Rc : Signed_32
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Rc = loom_sock_shutdown(This.Fd, Mode as Signed_32)
@@ -352,7 +352,7 @@ Block Set_Timeout Takes
     Timeout_Ms : Signed_32
 Produces Signed_32 or Net_Error
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Socket_Set_Timeout(This.Fd, Timeout_Ms) < 0
@@ -366,7 +366,7 @@ Block Set_Nonblocking Takes
     Nonblocking : Boolean
 Produces Signed_32 or Net_Error
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Socket_Set_Nonblocking(This.Fd, Nonblocking) < 0
@@ -382,7 +382,7 @@ Produces Signed_32 or Net_Error
 Declares
     Flag : Signed_32 = 0
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Enable
@@ -401,7 +401,7 @@ Produces Signed_32 or Net_Error
 Declares
     Flag : Signed_32 = 0
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Enable
@@ -417,7 +417,7 @@ Block Peer_Addr Takes
     This : Tcp_Stream
 Produces String
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give ""
     End If
     Give loom_sock_peer_addr(This.Fd)
@@ -427,7 +427,7 @@ Block Local_Addr Takes
     This : Tcp_Stream
 Produces String
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give ""
     End If
     Give loom_sock_local_addr(This.Fd)
@@ -437,7 +437,7 @@ Block Raw_Fd Takes
     This : Tcp_Stream
 Produces Signed_32
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give -1
     End If
     Give This.Fd
@@ -446,7 +446,7 @@ End Raw_Fd
 Block Close Takes
     Mut This : Tcp_Stream
 Implements
-    If This.Is_Open And This.Fd >= 0
+    If This.Is_Open and This.Fd >= 0
         _ = Tcp_Close(This.Fd)
         This.Is_Open = False
         This.Fd = -1
@@ -457,7 +457,7 @@ Tagged Record Tcp_Listener
     Fd      : Signed_32
     Is_Open : Boolean
 Drop
-    If Is_Open And Fd >= 0
+    If Is_Open and Fd >= 0
         _ = Tcp_Close(Fd)
         Is_Open = False
         Fd = -1
@@ -488,7 +488,7 @@ Declares
     Client_Fd : Signed_32
     Stream    : Tcp_Stream
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Client_Fd = Tcp_Accept(This.Fd)
@@ -507,7 +507,7 @@ Produces Signed_32 or Net_Error
 Declares
     Flag : Signed_32 = 0
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Enable
@@ -524,7 +524,7 @@ Block Set_Nonblocking Takes
     Nonblocking : Boolean
 Produces Signed_32 or Net_Error
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Socket_Set_Nonblocking(This.Fd, Nonblocking) < 0
@@ -537,7 +537,7 @@ Block Local_Addr Takes
     This : Tcp_Listener
 Produces String
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give ""
     End If
     Give loom_sock_local_addr(This.Fd)
@@ -547,7 +547,7 @@ Block Raw_Fd Takes
     This : Tcp_Listener
 Produces Signed_32
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give -1
     End If
     Give This.Fd
@@ -556,7 +556,7 @@ End Raw_Fd
 Block Close Takes
     Mut This : Tcp_Listener
 Implements
-    If This.Is_Open And This.Fd >= 0
+    If This.Is_Open and This.Fd >= 0
         _ = Tcp_Close(This.Fd)
         This.Is_Open = False
         This.Fd = -1
@@ -567,7 +567,7 @@ Tagged Record Udp_Socket
     Fd      : Signed_32
     Is_Open : Boolean
 Drop
-    If Is_Open And Fd >= 0
+    If Is_Open and Fd >= 0
         _ = Udp_Close(Fd)
         Is_Open = False
         Fd = -1
@@ -615,7 +615,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Udp_Send(This.Fd, Data)
@@ -632,7 +632,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Udp_Send_Slice(This.Fd, Buf)
@@ -651,7 +651,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Udp_Send_To(This.Fd, Host, Port, Data)
@@ -670,7 +670,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Udp_Send_To_Slice(This.Fd, Host, Port, Buf)
@@ -687,7 +687,7 @@ Produces Text or Net_Error
 Declares
     Buf : Text
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Buf = Udp_Receive_From(This.Fd, Max_Bytes)
@@ -701,7 +701,7 @@ Produces Signed_32 or Net_Error
 Declares
     Flag : Signed_32 = 0
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Enable
@@ -718,7 +718,7 @@ Block Set_Timeout Takes
     Timeout_Ms : Signed_32
 Produces Signed_32 or Net_Error
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Socket_Set_Timeout(This.Fd, Timeout_Ms) < 0
@@ -732,7 +732,7 @@ Block Set_Nonblocking Takes
     Nonblocking : Boolean
 Produces Signed_32 or Net_Error
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Socket_Set_Nonblocking(This.Fd, Nonblocking) < 0
@@ -745,7 +745,7 @@ Block Local_Addr Takes
     This : Udp_Socket
 Produces String
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give ""
     End If
     Give loom_sock_local_addr(This.Fd)
@@ -755,7 +755,7 @@ Block Raw_Fd Takes
     This : Udp_Socket
 Produces Signed_32
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give -1
     End If
     Give This.Fd
@@ -764,7 +764,7 @@ End Raw_Fd
 Block Close Takes
     Mut This : Udp_Socket
 Implements
-    If This.Is_Open And This.Fd >= 0
+    If This.Is_Open and This.Fd >= 0
         _ = Udp_Close(This.Fd)
         This.Is_Open = False
         This.Fd = -1
@@ -860,7 +860,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Tls_Send(This.Handle, Data)
@@ -877,7 +877,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Tls_Send_Slice(This.Handle, Buf)
@@ -894,7 +894,7 @@ Produces Text or Net_Error
 Declares
     Buf : Text
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Buf = Tls_Receive(This.Handle, Max_Bytes)
@@ -907,7 +907,7 @@ Produces Text
 Declares
     Empty : Text
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Empty
     End If
     Give Tls_Get_Alpn(This.Handle)
@@ -933,7 +933,7 @@ Tagged Record Poller
     Ptr     : No_Type Pointer
     Is_Init : Boolean
 Drop
-    If Is_Init And Ptr != Null
+    If Is_Init and Ptr != Null
         loom_sock_poller_free(Ptr)
         Ptr = Null
         Is_Init = False
@@ -943,7 +943,7 @@ End Poller
 Block Init Takes
     Mut This : Poller
 Implements
-    If Not This.Is_Init
+    If not This.Is_Init
         This.Ptr = loom_sock_poller_new()
         This.Is_Init = This.Ptr != Null
     End If
@@ -959,7 +959,7 @@ Declares
     R : Signed_32 = 0
     W : Signed_32 = 0
 Implements
-    If Not This.Is_Init
+    If not This.Is_Init
         Give -1
     End If
     If Want_Read
@@ -976,7 +976,7 @@ Block Remove Takes
     Fd   : Signed_32
 Produces Signed_32
 Implements
-    If Not This.Is_Init
+    If not This.Is_Init
         Give -1
     End If
     Give loom_sock_poller_remove(This.Ptr, Fd)
@@ -989,7 +989,7 @@ Produces Signed_32 or Net_Error
 Declares
     Count : Signed_32
 Implements
-    If Not This.Is_Init
+    If not This.Is_Init
         Give Net_Error.Err_Invalid_Fd
     End If
     Count = loom_sock_poller_wait(This.Ptr, Timeout_Ms)
@@ -1004,7 +1004,7 @@ Block Ready_Fd Takes
     Idx  : Unsigned_32
 Produces Signed_32
 Implements
-    If Not This.Is_Init
+    If not This.Is_Init
         Give -1
     End If
     Give loom_sock_poller_get_fd(This.Ptr, Idx as Signed_32)
@@ -1015,7 +1015,7 @@ Block Ready_Events Takes
     Idx  : Unsigned_32
 Produces Unsigned_32
 Implements
-    If Not This.Is_Init
+    If not This.Is_Init
         Give 0
     End If
     Give loom_sock_poller_get_events(This.Ptr, Idx as Signed_32)
@@ -1024,7 +1024,7 @@ End Ready_Events
 Block Deinit Takes
     Mut This : Poller
 Implements
-    If This.Is_Init And This.Ptr != Null
+    If This.Is_Init and This.Ptr != Null
         loom_sock_poller_free(This.Ptr)
         This.Ptr = Null
         This.Is_Init = False
@@ -1058,7 +1058,7 @@ Declares
     P1 : Unsigned_8 Pointer = Null
     P2 : Unsigned_8 Pointer = Null
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Part1.Length > 0
@@ -1083,7 +1083,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = loom_sock_sendfile(This.Fd, File_Fd, Offset, Count)
@@ -1117,7 +1117,7 @@ Produces Signed_32 or Net_Error
 Declares
     Flag : Signed_32 = 0
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Enable
@@ -1159,7 +1159,7 @@ Declares
     Ip   : String
     Port : Unsigned_16
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     If Max_Bytes < Cap
@@ -1169,7 +1169,7 @@ Implements
     If N < 0
         Give Map_Last_Net_Error()
     End If
-    Loop while I <= (N as Unsigned_64)
+    Loop While I <= (N as Unsigned_64)
         Txt += (Buf[I] as Character)
         I = I + 1
     End Loop
@@ -1257,7 +1257,7 @@ Declares
     Ssl_H     : Signed_64
     Stream    : Tls_Stream
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Client_Fd = Tcp_Accept(This.Fd)
@@ -1295,7 +1295,7 @@ Tagged Record Unix_Stream
     Fd      : Signed_32
     Is_Open : Boolean
 Drop
-    If Is_Open And Fd >= 0
+    If Is_Open and Fd >= 0
         _ = Tcp_Close(Fd)
         Is_Open = False
         Fd = -1
@@ -1325,7 +1325,7 @@ Produces Signed_64 or Net_Error
 Declares
     N : Signed_64
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     N = Tcp_Send(This.Fd, Data)
@@ -1342,7 +1342,7 @@ Produces Text or Net_Error
 Declares
     Buf : Text
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Buf = Tcp_Receive(This.Fd, Max_Bytes)
@@ -1352,7 +1352,7 @@ End Receive
 Block Close Takes
     Mut This : Unix_Stream
 Implements
-    If This.Is_Open And This.Fd >= 0
+    If This.Is_Open and This.Fd >= 0
         _ = Tcp_Close(This.Fd)
         This.Is_Open = False
         This.Fd = -1
@@ -1401,7 +1401,7 @@ Declares
     Cfd    : Signed_32
     Stream : Unix_Stream
 Implements
-    If Not This.Is_Open
+    If not This.Is_Open
         Give Net_Error.Err_Closed
     End If
     Cfd = loom_sock_unix_accept(This.Fd)

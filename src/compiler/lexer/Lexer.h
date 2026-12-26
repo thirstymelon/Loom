@@ -70,6 +70,26 @@ class Lexer {
         token.column = tokenColumn; token.offset = tokenOffset; token.length = std::max<std::size_t>(1, pos - tokenOffset);
         tokens.push_back(std::move(token));
     }
+    static const std::vector<std::string>& canonicalKeywords() {
+        static const std::vector<std::string> words = {
+            "Block", "Global", "Takes", "Produces", "Declares", "Implements", "Give", "Write", "Exit", "Skip", "If", "End", "Loop",
+            "True", "False", "and", "or", "not", "AND", "OR", "NOT", "XOR", "Else", "Until", "While", "Match", "When",
+            "Use", "Record", "Enum", "Module", "Constant", "Address", "Deref", "Pointer", "Slice", "Ensure", "Cast", "Null",
+            "Array", "Extern", "Import", "LSL", "LSR", "as", "Try", "Fallback", "with", "Formal_Verification", "Test",
+            "Pio_Program", "Set", "Wrap_Target", "Wrap", "Pull", "Push", "Out", "Mov", "Jmp", "Wait", "Irq", "Side",
+            "Given", "Guarantees", "Guarantees_On_Error", "Reads", "Writes", "Decreasing", "Keep", "Step_Down", "Prove",
+            "Trust", "Ghost", "Old", "For_All", "Exists", "Requires", "No_Alloc", "No_Panic", "Secret", "Comptime",
+            "Cancel", "Within", "Priority", "Period", "Deadline", "Stack", "On", "Min", "Max", "Max_Jitter", "Side_Set",
+            "Pindirs", "Origin", "Opt", "Await", "Task", "Privileged", "Async", "Invariant", "Periodic", "Pio_Interrupt",
+            "Raw", "Asm", "LASM", "Print", "Print_Line", "Write_Line", "Mod", "LSL", "LSR", "Cancel", "Min", "Max",
+            "To_String", "Unit", "Nothing", "No_Type", "Channel", "Mutex", "Atomic", "Future", "Vector",
+            "Text", "String_Builder", "Task_Handle", "File", "File_Handle",
+            "Allocate", "Resize",
+            "Release", "Spawn", "Join", "In", "Where", "Default", "Drop", "Pow", "Mod", "Operator", "Lock", "Interrupt",
+            "Unsafe", "Move", "Copy", "Borrow", "Ref", "Mut", "Generic", "Tagged", "Inherits", "Range", "Unique", "Wrapping",
+            "Big_Endian", "Little_Endian"};
+        return words;
+    }
     K keyword(const std::string& s) const {
         static const std::unordered_map<std::string, K> words = {{"Block", K::Block},
                                                                  {"Takes", K::Takes},
@@ -85,20 +105,18 @@ class Lexer {
                                                                  {"Loop", K::Loop},
                                                                  {"True", K::True},
                                                                  {"False", K::False},
-                                                                 {"And", K::And},
-                                                                 {"Or", K::Or},
-                                                                 {"Not", K::Not},
+                                                                 {"and", K::And},
+                                                                 {"not", K::Not},
+                                                                 {"AND", K::Ampersand},
+                                                                 {"OR", K::Pipe},
+                                                                 {"XOR", K::Caret},
+                                                                 {"NOT", K::Tilde},
                                                                  {"Else", K::Else},
                                                                  {"Until", K::Until},
-                                                                 {"until", K::Until},
                                                                  {"While", K::While},
-                                                                 {"while", K::While},
                                                                  {"Match", K::Match},
-                                                                 {"match", K::Match},
                                                                  {"When", K::When},
-                                                                 {"when", K::When},
                                                                  {"Use", K::Use},
-                                                                 {"use", K::Use},
                                                                  {"Return", K::Return},
                                                                  {"Record", K::Record},
                                                                  {"Enum", K::Enum},
@@ -118,65 +136,39 @@ class Lexer {
                                                                  {"LSL", K::LSL},
                                                                  {"LSR", K::LSR},
                                                                  {"as", K::As},
-                                                                 {"As", K::As},
-                                                                 {"try", K::Try},
                                                                  {"Try", K::Try},
                                                                  {"or", K::Or},
-                                                                 {"volatile", K::Volatile},
                                                                  {"Volatile", K::Volatile},
                                                                  {"Packed", K::Packed},
-                                                                 {"packed", K::Packed},
                                                                  {"Align", K::Align},
-                                                                 {"align", K::Align},
                                                                  {"Allocate", K::Allocate},
                                                                  {"Resize", K::Resize},
                                                                  {"Release", K::Release},
                                                                  {"Spawn", K::Spawn},
                                                                  {"Join", K::Join},
-                                                                 {"in", K::In},
                                                                  {"In", K::In},
-                                                                 {"where", K::Where},
                                                                  {"Where", K::Where},
-                                                                 {"default", K::Default},
                                                                  {"Default", K::Default},
                                                                  {"Drop", K::Drop},
-                                                                 {"drop", K::Drop},
-                                                                 {"pow", K::Pow},
+                                                                 {"Pow", K::Pow},
                                                                  {"Mod", K::Mod},
                                                                  {"Operator", K::Operator},
-                                                                 {"operator", K::Operator},
                                                                  {"Lock", K::Lock},
-                                                                 {"lock", K::Lock},
                                                                  {"Interrupt", K::Interrupt},
-                                                                 {"interrupt", K::Interrupt},
                                                                  {"Unsafe", K::Unsafe},
-                                                                 {"unsafe", K::Unsafe},
                                                                  {"Move", K::Move},
-                                                                 {"move", K::Move},
                                                                  {"Copy", K::Copy},
-                                                                 {"copy", K::Copy},
                                                                  {"Borrow", K::Borrow},
-                                                                 {"borrow", K::Borrow},
                                                                  {"Ref", K::Ref},
-                                                                 {"ref", K::Ref},
                                                                  {"Mut", K::Mut},
-                                                                 {"mut", K::Mut},
                                                                  {"Generic", K::Generic},
-                                                                 {"generic", K::Generic},
                                                                  {"Tagged", K::Tagged},
-                                                                 {"tagged", K::Tagged},
                                                                  {"Inherits", K::Inherits},
-                                                                 {"inherits", K::Inherits},
                                                                  {"Range", K::Range},
-                                                                 {"range", K::Range},
                                                                  {"Unique", K::Unique},
-                                                                 {"unique", K::Unique},
                                                                  {"Wrapping", K::Wrapping},
-                                                                 {"wrapping", K::Wrapping},
                                                                  {"Big_Endian", K::Big_Endian},
-                                                                 {"big_endian", K::Big_Endian},
-                                                                 {"Little_Endian", K::Little_Endian},
-                                                                 {"little_endian", K::Little_Endian}};
+                                                                 {"Little_Endian", K::Little_Endian}};
         auto i = words.find(s);
         return i == words.end() ? K::Id : i->second;
     }
@@ -184,6 +176,8 @@ class Lexer {
   public:
     explicit Lexer(std::string s, std::size_t source = 0) : source(std::move(s)), sourceIndex(source) {}
     std::vector<Token> run() {
+        bool sawLasmKw = false;
+        int lasmBraceDepth = 0;
         while (pos < source.size()) {
             const char c = peek();
             const int atLine = line;
@@ -195,7 +189,10 @@ class Lexer {
                 take();
                 continue;
             }
-            if (c == '\n' || c == ';') {
+            if (c == ';') {
+                throw Error("line " + std::to_string(atLine) + ": semicolons are not part of Loom syntax; put each statement on its own line");
+            }
+            if (c == '\n') {
                 take();
                 emit(K::Newline, "newline", atLine);
                 continue;
@@ -210,8 +207,32 @@ class Lexer {
                 while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_')
                     s += take();
                 const K k = keyword(s);
+                if (k == K::Id && lasmBraceDepth == 0) {
+                    std::vector<std::string> caseMatches;
+                    const auto fold = [](std::string value) {
+                        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+                            return static_cast<char>(std::tolower(ch));
+                        });
+                        return value;
+                    };
+                    for (const auto& spelling : canonicalKeywords()) {
+                        if (spelling != s && fold(spelling) == fold(s)) caseMatches.push_back(spelling);
+                    }
+                    if (!caseMatches.empty()) {
+                        std::sort(caseMatches.begin(), caseMatches.end());
+                        caseMatches.erase(std::unique(caseMatches.begin(), caseMatches.end()), caseMatches.end());
+                        std::string expected = caseMatches.front();
+                        if (s == "And") expected = "and";
+                        else if (s == "Not") expected = "not";
+                        else if (s == "Or") expected = "or";
+                        throw Error("line " + std::to_string(atLine) + ": keyword '" + s +
+                                    "' has non-canonical casing; use '" + expected + "'");
+                    }
+                }
                 const bool unsupportedKeyword = k == K::Return || k == K::Collection;
                 emit(unsupportedKeyword ? K::Unsupported : k, s, atLine);
+                if (s == "LASM") sawLasmKw = true;
+                else if (lasmBraceDepth == 0) sawLasmKw = false;
                 continue;
             }
             if (c == '"') {
@@ -235,6 +256,8 @@ class Lexer {
                             case '0': value += '\0'; break;
                             case '\\': value += '\\'; break;
                             case '"': value += '"'; break;
+                            case '<': value += "\\<"; break;
+                            case '>': value += "\\>"; break;
                             default: {
                                 currentDiagnosticSpan = SourceSpan{sourceIndex, atLine, column - 2, 2};
                                 throw Error("line " + std::to_string(atLine) + ": unsupported string escape '\\" + std::string(1, escaped) + "'");
@@ -420,25 +443,28 @@ class Lexer {
                     if (peek() == '=') {
                         take();
                         emit(K::AmpersandAssign, "&=", atLine);
-                    } else
-                        emit(K::Ampersand, "&", atLine);
+                    } else {
+                        throw Error("line " + std::to_string(atLine) + ": bitwise symbol '&' is removed; use uppercase 'AND'");
+                    }
                     break;
                 case '|':
                     if (peek() == '=') {
                         take();
                         emit(K::PipeAssign, "|=", atLine);
-                    } else
-                        emit(K::Pipe, "|", atLine);
+                    } else {
+                        throw Error("line " + std::to_string(atLine) + ": bitwise symbol '|' is removed; use uppercase 'OR'");
+                    }
                     break;
                 case '^':
                     if (peek() == '=') {
                         take();
                         emit(K::CaretAssign, "^=", atLine);
-                    } else
-                        emit(K::Caret, "^", atLine);
+                    } else {
+                        throw Error("line " + std::to_string(atLine) + ": bitwise symbol '^' is removed; use uppercase 'XOR'");
+                    }
                     break;
                 case '~':
-                    emit(K::Tilde, "~", atLine);
+                    throw Error("line " + std::to_string(atLine) + ": bitwise symbol '~' is removed; use uppercase 'NOT'");
                     break;
                 case '[':
                     emit(K::LBracket, "[", atLine);
@@ -447,9 +473,14 @@ class Lexer {
                     emit(K::RBracket, "]", atLine);
                     break;
                 case '{':
+                    if (sawLasmKw || lasmBraceDepth > 0) {
+                        ++lasmBraceDepth;
+                        sawLasmKw = false;
+                    }
                     emit(K::LBrace, "{", atLine);
                     break;
                 case '}':
+                    if (lasmBraceDepth > 0) --lasmBraceDepth;
                     emit(K::RBrace, "}", atLine);
                     break;
                 case '=':

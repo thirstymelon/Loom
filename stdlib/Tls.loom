@@ -59,7 +59,7 @@ Block Send Takes
     Data : Text
 Produces Signed_64
 Implements
-    If Not Conn.Connected
+    If not Conn.Connected
         Give -1
     End If
     Give Tls_Send(Conn.Handle, Data)
@@ -70,7 +70,7 @@ Block Send_Slice Takes
     Bytes : Unsigned_8 Slice
 Produces Signed_64
 Implements
-    If Not Conn.Connected
+    If not Conn.Connected
         Give -1
     End If
     Give Tls_Send_Slice(Conn.Handle, Bytes)
@@ -83,7 +83,7 @@ Produces Signed_64
 Declares
     Sent : Signed_64
 Implements
-    If Not Conn.Connected
+    If not Conn.Connected
         Give -1
     End If
     Sent = Tls_Send(Conn.Handle, Data)
@@ -97,7 +97,7 @@ Produces Text
 Declares
     Empty : Text
 Implements
-    If Not Conn.Connected
+    If not Conn.Connected
         Give Empty
     End If
     Give Tls_Receive(Conn.Handle, Max_Bytes as Signed_64)
@@ -109,7 +109,7 @@ Block Receive_Buffer Takes
     Capacity : Signed_64
 Produces Signed_64
 Implements
-    If Not Conn.Connected
+    If not Conn.Connected
         Give -1
     End If
     Give Tls_Receive_Buffer(Conn.Handle, Buffer, Capacity)
@@ -123,7 +123,7 @@ Declares
     Result : Text
     Chunk : Text
 Implements
-    If Not Conn.Connected
+    If not Conn.Connected
         Give Result
     End If
     Loop

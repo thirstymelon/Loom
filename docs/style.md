@@ -14,7 +14,7 @@ Produces Signed_32
 Declares
     Total : Signed_32 = 0
 Implements
-    Loop Value in Values
+    Loop Value In Values
         Total = Total + Value
     End Loop
     Give Total
@@ -46,13 +46,14 @@ End Main
 
 ## Names and keywords
 
-- Keywords are case-sensitive. Use the documented spelling (`Block`, `Takes`, `Loop`, `End`).
+- General keywords use canonical `PascalCase` spelling (`Block`, `Takes`, `Loop`, `End`). Logical operators are lowercase `and`, `or`, and `not`; bitwise word operators are uppercase `AND`, `OR`, `NOT`, and `XOR`.
+- Lowercase aliases for general keywords are rejected. Existing source using aliases must be updated to the canonical spelling.
 - Use `Pascal_Case` for block, type, and module names; use descriptive `Pascal_Case` names for variables to match the existing standard library and examples.
 - Keep names specific (`Input_Length`, `Result`) and avoid abbreviations unless they are established domain terms.
 
 ## Expressions and control flow
 
-- Put spaces around binary operators: `Left + Right`, `Index <= Limit`, `Flag And Ready`.
+- Put spaces around binary operators: `Left + Right`, `Index <= Limit`, `Flag and Ready`.
 - Put a space after commas. Keep call and indexing delimiters adjacent: `Clamp(Value, 0, Limit)`, `Values[Index]`.
 - Use parentheses when they make precedence or intent clearer.
 - Prefer collection iteration (`Loop Value in Values`) when an index is not needed. Use `Loop Index, Value in Values` when both are needed; use explicit indexing when the algorithm genuinely needs non-sequential access.

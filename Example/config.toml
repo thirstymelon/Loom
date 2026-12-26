@@ -1,0 +1,12 @@
+[project]
+name = "Example"
+version = "1.7.0"
+
+[build]
+main = "src/main.loom"
+sources = ["src/*.loom"]
+target-dir = "target"
+executable = "Example"
+
+[toolchain]
+clang = "clang"

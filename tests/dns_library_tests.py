@@ -62,15 +62,15 @@ Implements
     Packet[Answer_Start + 14] = 216
     Packet[Answer_Start + 15] = 34
     Packet_Length = Query_Length + 16
-    Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], Packet_Length as Unsigned_64, Query_ID)
+    Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], Packet_Length As Unsigned_64, Query_ID)
     Print(Parsed.Status)
     Print(Parsed.IPv4)
     Print(Parsed.TTL)
     Packet[Answer_Start + 1] = 255
-    Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], Packet_Length as Unsigned_64, Query_ID)
+    Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], Packet_Length As Unsigned_64, Query_ID)
     Print(Parsed.Status)
     Packet[Answer_Start + 1] = 12
-    Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], Packet_Length as Unsigned_64, Query_ID + 1)
+    Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], Packet_Length As Unsigned_64, Query_ID + 1)
     Print(Parsed.Status)
     Parsed = Dns.Parse_A_Response(Packet[1 .. Packet_Length], 12, Query_ID)
     Print(Parsed.Status)

@@ -1,0 +1,360 @@
+# Loom Standard Math Library (Pure Loom, Bare-Metal & Native Compatible)
+Module Math
+
+Block Global
+    Declares
+        PI     : Constant Float_64 = 3.14159265358979323846
+        TAU    : Constant Float_64 = 6.28318530717958647692
+        HALF_PI: Constant Float_64 = 1.57079632679489661923
+        E      : Constant Float_64 = 2.71828182845904523536
+        LN2    : Constant Float_64 = 0.69314718055994530942
+End Global
+
+Block Abs_I64 Takes
+    X : Signed_64
+Produces Signed_64
+Implements
+    If X < 0
+        Give Wrapping(0 - X)
+    End If
+    Give X
+End Abs_I64
+
+Block Min_I64 Takes
+    A : Signed_64
+    B : Signed_64
+Produces Signed_64
+Implements
+    If A < B
+        Give A
+    End If
+    Give B
+End Min_I64
+
+Block Max_I64 Takes
+    A : Signed_64
+    B : Signed_64
+Produces Signed_64
+Implements
+    If A > B
+        Give A
+    End If
+    Give B
+End Max_I64
+
+Block Clamp_I64 Takes
+    X  : Signed_64
+    Lo : Signed_64
+    Hi : Signed_64
+Produces Signed_64
+Implements
+    If X < Lo
+        Give Lo
+    End If
+    If X > Hi
+        Give Hi
+    End If
+    Give X
+End Clamp_I64
+
+Block Abs Takes
+    X : Float_64
+Produces Float_64
+Implements
+    If X < 0.0
+        Give -X
+    End If
+    Give X
+End Abs
+
+Block Min Takes
+    A : Float_64
+    B : Float_64
+Produces Float_64
+Implements
+    If A < B
+        Give A
+    End If
+    Give B
+End Min
+
+Block Max Takes
+    A : Float_64
+    B : Float_64
+Produces Float_64
+Implements
+    If A > B
+        Give A
+    End If
+    Give B
+End Max
+
+Block Clamp Takes
+    X  : Float_64
+    Lo : Float_64
+    Hi : Float_64
+Produces Float_64
+Implements
+    If X < Lo
+        Give Lo
+    End If
+    If X > Hi
+        Give Hi
+    End If
+    Give X
+End Clamp
+
+Block Floor Takes
+    X : Float_64
+Produces Float_64
+Declares
+    T : Signed_64
+    F : Float_64
+Implements
+    T = X as Signed_64
+    F = T as Float_64
+    If X < 0.0 and F > X
+        Give F - 1.0
+    End If
+    Give F
+End Floor
+
+Block Ceil Takes
+    X : Float_64
+Produces Float_64
+Declares
+    T : Signed_64
+    F : Float_64
+Implements
+    T = X as Signed_64
+    F = T as Float_64
+    If X > 0.0 and F < X
+        Give F + 1.0
+    End If
+    Give F
+End Ceil
+
+Block Round Takes
+    X : Float_64
+Produces Float_64
+Implements
+    If X >= 0.0
+        Give Floor(X + 0.5)
+    End If
+    Give Ceil(X - 0.5)
+End Round
+
+Block Sqrt Takes
+    X : Float_64
+Produces Float_64
+Declares
+    G : Float_64
+    I : Unsigned_8 = 0
+Implements
+    If X <= 0.0
+        Give 0.0
+    End If
+    G = X * 0.5
+    If G < 1.0
+        G = 1.0
+    End If
+    Loop While (I < 24)
+        G = 0.5 * (G + (X / G))
+        I = Wrapping(I + 1)
+    End Loop
+    Give G
+End Sqrt
+
+Block Exp Takes
+    X : Float_64
+Produces Float_64
+Declares
+    K    : Signed_64
+    R    : Float_64
+    Term : Float_64 = 1.0
+    Sum  : Float_64 = 1.0
+    I    : Unsigned_8 = 1
+    Pow2 : Float_64 = 1.0
+Implements
+    If X > 700.0
+        Give 1.0e300
+    End If
+    If X < -700.0
+        Give 0.0
+    End If
+    K = Round(X / LN2) as Signed_64
+    R = X - ((K as Float_64) * LN2)
+    Loop While (I <= 16)
+        Term = (Term * R) / (I as Float_64)
+        Sum = Sum + Term
+        I = Wrapping(I + 1)
+    End Loop
+    If K > 0
+        Loop While (K > 0)
+            Pow2 = Pow2 * 2.0
+            K = Wrapping(K - 1)
+        End Loop
+        Give Sum * Pow2
+    Else If K < 0
+        Loop While (K < 0)
+            Pow2 = Pow2 * 2.0
+            K = Wrapping(K + 1)
+        End Loop
+        Give Sum / Pow2
+    End If
+    Give Sum
+End Exp
+
+Block Ln Takes
+    X : Float_64
+Produces Float_64
+Declares
+    V    : Float_64
+    K    : Signed_64 = 0
+    Y    : Float_64
+    Y2   : Float_64
+    Term : Float_64
+    Sum  : Float_64 = 0.0
+    I    : Unsigned_8 = 1
+Implements
+    If X <= 0.0
+        Give 0.0
+    End If
+    V = X
+    Loop While (V >= 2.0)
+        V = V * 0.5
+        K = Wrapping(K + 1)
+    End Loop
+    Loop While (V < 1.0)
+        V = V * 2.0
+        K = Wrapping(K - 1)
+    End Loop
+    Y = (V - 1.0) / (V + 1.0)
+    Y2 = Y * Y
+    Term = Y
+    Loop While (I <= 15)
+        Sum = Sum + (Term / (I as Float_64))
+        Term = Term * Y2
+        I = Wrapping(I + 2)
+    End Loop
+    Give ((2.0 as Float_64) * Sum) + ((K as Float_64) * LN2)
+End Ln
+
+Block Pow Takes
+    Base : Float_64
+    ExpV : Float_64
+Produces Float_64
+Implements
+    If ExpV == 0.0
+        Give 1.0
+    End If
+    If Base <= 0.0
+        Give 0.0
+    End If
+    Give Exp(ExpV * Ln(Base))
+End Pow
+
+Block Sin Takes
+    X : Float_64
+Produces Float_64
+Declares
+    A    : Float_64
+    X2   : Float_64
+    Term : Float_64
+    Sum  : Float_64
+    I    : Unsigned_8 = 3
+Implements
+    A = X - (Floor(X / TAU) * TAU)
+    If A > PI
+        A = A - TAU
+    End If
+    If A > HALF_PI
+        A = PI - A
+    Else If A < -HALF_PI
+        A = -PI - A
+    End If
+    X2 = A * A
+    Term = A
+    Sum = A
+    Loop While (I <= 13)
+        Term = (-Term * X2) / (((I - 1) as Float_64) * (I as Float_64))
+        Sum = Sum + Term
+        I = Wrapping(I + 2)
+    End Loop
+    Give Sum
+End Sin
+
+Block Cos Takes
+    X : Float_64
+Produces Float_64
+Implements
+    Give Sin(X + HALF_PI)
+End Cos
+
+Block Tan Takes
+    X : Float_64
+Produces Float_64
+Declares
+    C : Float_64
+Implements
+    C = Cos(X)
+    If Abs(C) < 1.0e-12
+        Give 0.0
+    End If
+    Give Sin(X) / C
+End Tan
+
+Block Atan Takes
+    X : Float_64
+Produces Float_64
+Declares
+    AbsX : Float_64
+    Z    : Float_64
+    Z2   : Float_64
+    Res  : Float_64
+    Inv  : Boolean = False
+Implements
+    If X == 0.0
+        Give 0.0
+    End If
+    AbsX = Abs(X)
+    If AbsX > 1.0
+        Z = 1.0 / AbsX
+        Inv = True
+    Else
+        Z = AbsX
+    End If
+    Z2 = Z * Z
+    // Rational approximation accurate on [0, 1]
+    Res = Z / ((1.0 as Float_64) + ((0.28086 as Float_64) * Z2))
+    If Inv
+        Res = HALF_PI - Res
+    End If
+    If X < 0.0
+        Give -Res
+    End If
+    Give Res
+End Atan
+
+Block Atan2 Takes
+    Y : Float_64
+    X : Float_64
+Produces Float_64
+Implements
+    If X > 0.0
+        Give Atan(Y / X)
+    End If
+    If X < 0.0
+        If Y >= 0.0
+            Give Atan(Y / X) + PI
+        End If
+        Give Atan(Y / X) - PI
+    End If
+    If Y > 0.0
+        Give HALF_PI
+    End If
+    If Y < 0.0
+        Give -HALF_PI
+    End If
+    Give 0.0
+End Atan2
